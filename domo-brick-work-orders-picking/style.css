@@ -400,3 +400,22 @@ table.fifo-table td {
 .semaforo-card-rojo .semaforo-card-count {
   color: #c0392b;
 }
+
+.inv-badge {
+  padding: 2px 8px;
+  border-radius: 10px;
+  font-weight: 600;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.inv-badge-ok {
+  background: #dff3e6;
+  color: #1e8449;
+}
+
+.inv-badge-corto {
+  background: #fdedec;
+  color: #c0392b;
+}

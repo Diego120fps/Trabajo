@@ -15,8 +15,9 @@ var FIELD_QTY_DISPONIBLE = 'ILOC_QTY_ON_HAND';   // Cantidad disponible en esa l
 var FIELD_FIFO_ORDEN = 'ILOC_DATE_LAST_RECEIPT'; // Fecha de último recibo: se usa para ordenar FIFO
 var INVENTARIO_LIMIT = 5000;
 
-// Localidad que nunca cuenta como disponible para el FIFO.
-var LOCALIDAD_EXCLUIDA = 'SMK';
+// Localidades que nunca cuentan como disponibles (ni para el FIFO ni para
+// el OH de la tabla de componentes).
+var LOCALIDADES_EXCLUIDAS = ['SMK', 'PROD', 'RECIVE', 'RECIBE', 'CUAREN', 'TRANSI'];
 
 // Este almacén (Calle2, según el nombre de ALMACEN_COLLECTION de abajo)
 // solo surte desde estos Branch/Plant. El operador "in (...)" de la Data
@@ -38,16 +39,12 @@ var FIELD_WO_DATE_START = 'WO_DATE_START';                    // Fecha de inicio
 // Cantidad pendiente (FG) = WO_QUANTITY_ORDERED - WO_QUANTITY_COMPLETED.
 var FIELD_WO_QTY_ORDERED = 'WO_QUANTITY_ORDERED';
 var FIELD_WO_QTY_COMPLETED = 'WO_QUANTITY_COMPLETED';
-var FIELD_WO_ESTATUS = 'WO_STATUS_CODE';                      // Campo de estatus de la orden
+var FIELD_WO_ESTATUS = 'WO_NEXT_STATUS_WO';                   // Campo de estatus de la orden: también define la Prioridad (ver prioridadWO)
 
-// "Abierta" = WO_STATUS_CODE entre estos dos valores (inclusive).
+// "Abierta" = WO_NEXT_STATUS_WO entre estos dos valores (inclusive).
 var WO_ESTATUS_ABIERTO_MIN = 40;
 var WO_ESTATUS_ABIERTO_MAX = 80;
 var WO_LIMIT = 50000; // antes 5000, se veia truncado exacto en ese numero
-// Tope de cuántas WO abiertas se procesan (las más nuevas por
-// WO_DATE_START). Con muchas WO, expandir a componentes y crear su
-// tracking en AppDB se vuelve lento; esto acota el trabajo por corrida.
-var WO_TOP_N = 100;
 
 // ============================================================
 // Field IDs del dataset de BOM (dataset 2): qué componentes (materia
@@ -68,14 +65,16 @@ var BOM_LIMIT = 50000; // antes 5000, se veia truncado exacto en ese numero
 // ============================================================
 var TRACKING_COLLECTION = 'work_order_picking';
 var TRACKING_DOCS_URL = '/domo/datastores/v1/collections/' + TRACKING_COLLECTION + '/documents';
-// Cuántos documentos de tracking se crean en paralelo a la vez (ver
-// ejecutarEnLotes/crearTrackingFaltante): disparar miles de peticiones de
+// Cuántos documentos de tracking se crean/borran en paralelo a la vez (ver
+// ejecutarEnLotes/sincronizarTracking): disparar miles de peticiones de
 // golpe revienta el navegador con ERR_INSUFFICIENT_RESOURCES.
 var TRACKING_BATCH_SIZE = 20;
 
 // Lista blanca de quién puede Asignar/Release, propia de este proyecto
 // (Calle2), dada de alta a mano por el administrador en AppDB -- no hay
-// autoregistro. OJO: esto es control de UI, NO una barrera de seguridad real.
+// autoregistro. El campo "activo" permite desactivar a alguien sin
+// borrarlo (igual que en domo-brick-mro): ausente/distinto de "NO" = activo.
+// OJO: esto es control de UI, NO una barrera de seguridad real.
 var ALMACEN_COLLECTION = 'almacen_usuarios_calle2';
 var ALMACEN_DOCS_URL = '/domo/datastores/v1/collections/' + ALMACEN_COLLECTION + '/documents';
 
@@ -86,12 +85,7 @@ var ESTATUS_LABELS = { 0: 'Pendiente', 1: 'En proceso', 2: 'Completado' };
 var AGING_AMARILLO_MIN = 30;
 var AGING_ROJO_MIN = 45;
 
-var AUTO_REFRESH_MS = 60000;
-
-// Este navegador no tiene forma de saber quién eres si domo.env()/el
-// endpoint de entorno no están disponibles en este tipo de brick; se
-// recuerda el nombre capturado manualmente aquí.
-var LOCAL_USER_KEY = 'wo_picking_miIdentidad';
+var AUTO_REFRESH_MS = 600000; // 10 minutos
 
 // ---------- DOM ----------
 var tabBtnAlmacen = document.getElementById('tabBtnAlmacen');
@@ -101,10 +95,6 @@ var tabSemaforo = document.getElementById('tabSemaforo');
 
 var userLabelEl = document.getElementById('userLabel');
 var roleBadgeEl = document.getElementById('roleBadge');
-var identidadManualEl = document.getElementById('identidadManual');
-var identidadHintEl = document.getElementById('identidadHint');
-var miNombreInput = document.getElementById('miNombreInput');
-var btnGuardarNombre = document.getElementById('btnGuardarNombre');
 
 var btnRefrescar = document.getElementById('btnRefrescar');
 var workOrdersTbody = document.querySelector('#workOrdersTable tbody');
@@ -127,10 +117,14 @@ var countRojoEl = document.getElementById('countRojo');
 // % de cumplimiento calculado sobre filasComponentes.
 var filasWO = [];
 // Tabla 2 (Asignar/Release): una fila por componente de BOM x Work Order,
-// mezclando el dato vivo (item/cantidad/línea) con el tracking de AppDB
-// (userPicking/userRelease/fechas/estatus). Ver mezclarComponentes().
+// mezclando el dato vivo (item/cantidad/línea/prioridad) con el tracking de
+// AppDB (userPicking/userRelease/fechas/estatus). Ver mezclarComponentes().
 var filasComponentes = [];
-var almacenUsuarios = []; // lista blanca de almacén: [{id, content: {userId, nombre}}, ...]
+// OH disponible total por componente (item), calculado una vez por
+// refresco para TODOS los componentes distintos de filasComponentes (no
+// por renglón): { itemCode: cantidadDisponibleTotal | null }.
+var disponibilidadPorItem = {};
+var almacenUsuarios = []; // lista blanca de almacén: [{id, content: {userId, nombre, activo}}, ...]
 var CURRENT_USER = { id: null, label: 'Usuario desconocido' };
 var isAlmacen = false;
 
@@ -152,8 +146,6 @@ function init() {
 
   buscarSemaforoInput.addEventListener('input', renderSemaforoTable);
   mostrarCompletadasSemaforoInput.addEventListener('change', renderSemaforoTable);
-
-  btnGuardarNombre.addEventListener('click', guardarIdentidadManual);
 
   ensureCollections()
     .then(cargarUsuarioActual)
@@ -204,7 +196,8 @@ function ensureCollections() {
         schema: {
           columns: [
             { name: 'userId', type: 'STRING' },
-            { name: 'nombre', type: 'STRING' }
+            { name: 'nombre', type: 'STRING' },
+            { name: 'activo', type: 'STRING' }
           ]
         }
       })
@@ -213,108 +206,91 @@ function ensureCollections() {
 }
 
 // ---------- Usuario actual y rol ----------
-// Este tipo de brick (código simple de App Studio, sin manifest.json) NO
-// expone la identidad real de la sesión de DOMO: domo.env() no existe como
-// función aquí. En su lugar, se pide el nombre una sola vez y se recuerda
-// en este navegador (ver mostrarCapturaManual).
+// Identidad real de sesión de DOMO (igual que domo-brick-mro): domo.env.userId
+// es una PROPIEDAD (no una función) con el id numérico del usuario logueado;
+// con eso se pide su nombre a /domo/users/v1/<id>. Ya no se pide/recuerda un
+// nombre manual: si domo.env.userId no está disponible en este tipo de
+// brick, simplemente no se puede identificar al usuario.
 function cargarUsuarioActual() {
-  mostrarCapturaManual();
-  return Promise.resolve();
-}
-
-function cargarIdentidadLocal() {
-  try {
-    var guardado = JSON.parse(localStorage.getItem(LOCAL_USER_KEY) || 'null');
-    if (guardado && guardado.id && guardado.label) return guardado;
-  } catch (e) {
-    // localStorage no disponible; se pedirá el nombre cada vez.
+  var domoUserId = domo.env && domo.env.userId;
+  if (!domoUserId) {
+    CURRENT_USER = { id: null, label: 'Usuario desconocido' };
+    isAlmacen = false;
+    showStatus('No se encontró domo.env.userId: no se pudo identificar tu usuario de DOMO en este brick.');
+    return Promise.resolve();
   }
-  return null;
-}
-
-function mostrarCapturaManual() {
-  var guardado = cargarIdentidadLocal();
-  if (guardado) {
-    CURRENT_USER = guardado;
-    return;
-  }
-  CURRENT_USER = { id: null, label: 'Sin identificar' };
-  identidadHintEl.style.display = '';
-  identidadManualEl.style.display = '';
-}
-
-// El id se deriva del nombre (sin parte aleatoria) para que sea predecible:
-// la misma persona escribiendo el mismo nombre en cualquier navegador
-// obtiene el mismo id. Si prefieres dar de alta a mano en
-// "almacen_usuarios_calle2" desde el explorador de AppDB de DOMO, el id a
-// escribir es exactamente "local-" + el nombre en minúsculas con guiones
-// en vez de espacios (ej. "Juan Pérez" -> "local-juan-pérez"); también
-// matchea directo por el campo "nombre" tal cual.
-function guardarIdentidadManual() {
-  var nombre = miNombreInput.value.trim();
-  if (!nombre) {
-    showStatus('Escribe tu nombre.');
-    return;
-  }
-  var id = 'local-' + nombre.toLowerCase().replace(/\s+/g, '-');
-  CURRENT_USER = { id: id, label: nombre };
-  try {
-    localStorage.setItem(LOCAL_USER_KEY, JSON.stringify(CURRENT_USER));
-  } catch (e) {
-    // localStorage no disponible; seguirá funcionando en esta sesión pero
-    // pedirá el nombre otra vez si se recarga la página.
-  }
-  identidadManualEl.style.display = 'none';
-  identidadHintEl.style.display = 'none';
-  setLoading(true);
-  cargarAlmacenUsuarios()
-    .then(renderRoleUI)
-    .then(function () {
-      setLoading(false);
+  return domo
+    .get('/domo/users/v1/' + encodeURIComponent(domoUserId) + '?includeDetails=true')
+    .then(function (user) {
+      CURRENT_USER = { id: String(user.id || domoUserId), label: user.displayName || user.name || 'Usuario sin nombre' };
+    })
+    .catch(function (err) {
+      CURRENT_USER = { id: null, label: 'Usuario desconocido' };
+      isAlmacen = false;
+      showStatus('No se pudo obtener el usuario de DOMO: ' + describeError(err));
     });
 }
 
+// Solo matchea por userId (id numérico real de DOMO) -- no hay fallback por
+// nombre ni autoregistro. "activo" ausente o distinto de "NO" = activo.
 function cargarAlmacenUsuarios() {
+  if (!CURRENT_USER.id) {
+    almacenUsuarios = [];
+    isAlmacen = false;
+    return Promise.resolve();
+  }
   return domo
     .get(ALMACEN_DOCS_URL + '?limit=1000')
     .then(function (docs) {
       almacenUsuarios = docs || [];
-      var coincidePorId = !!CURRENT_USER.id && almacenUsuarios.some(function (doc) {
-        return doc.content.userId === CURRENT_USER.id;
+      isAlmacen = almacenUsuarios.some(function (doc) {
+        var c = doc && doc.content ? doc.content : {};
+        var activo = String(c.activo === undefined || c.activo === null ? 'SI' : c.activo).toUpperCase();
+        return String(c.userId || '') === String(CURRENT_USER.id) && activo !== 'NO';
       });
-      isAlmacen = coincidePorId || nombreCoincideConAlmacen(CURRENT_USER.label);
     })
-    .catch(function () {
+    .catch(function (err) {
+      console.error('Error consultando usuarios de Almacén:', err);
       almacenUsuarios = [];
       isAlmacen = false;
     });
 }
 
-function nombreCoincideConAlmacen(nombre) {
-  var normalizado = normalizarTexto(nombre);
-  if (!normalizado) return false;
-  return almacenUsuarios.some(function (doc) {
-    return normalizarTexto(doc.content.nombre) === normalizado;
-  });
-}
-
-function normalizarTexto(s) {
-  return (s || '').trim().toLowerCase();
+// Control de UI (no es seguridad real): bloquea Asignar/Release/Editar si
+// no se pudo identificar al usuario o no está en la lista blanca activa.
+function requireAlmacen() {
+  if (!CURRENT_USER.id) {
+    showStatus('No se pudo identificar tu usuario de DOMO. No puedes realizar esta acción.');
+    return false;
+  }
+  if (!isAlmacen) {
+    showStatus('Tu usuario no está registrado como Almacén activo. Solo tienes permiso de consulta.');
+    return false;
+  }
+  return true;
 }
 
 function renderRoleUI() {
-  userLabelEl.textContent = CURRENT_USER.id ? CURRENT_USER.label + ' (id: ' + CURRENT_USER.id + ')' : CURRENT_USER.label;
+  userLabelEl.textContent = CURRENT_USER.label;
   roleBadgeEl.textContent = isAlmacen ? 'Almacén' : 'Sin rol';
   roleBadgeEl.className = 'role-badge ' + (isAlmacen ? 'role-almacen' : 'role-solicitante');
   renderTable();
 }
 
+// ---------- Prioridad (según WO_NEXT_STATUS_WO) ----------
+// P1: 70-80, P2: 50-69, todo lo demás (incluye 40-49, que sigue "abierta"): P3.
+function prioridadWO(estatusValor) {
+  if (estatusValor >= 70 && estatusValor <= 80) return 'P1';
+  if (estatusValor >= 50 && estatusValor <= 69) return 'P2';
+  return 'P3';
+}
+
 // ---------- Fuente de datos: Work Orders abiertas + BOM + tracking ----------
-var cargando = false; // evita que el timer de 60s dispare una corrida nueva encima de una que sigue en curso
+var cargando = false; // evita que el timer dispare una corrida nueva encima de una que sigue en curso
 
 function cargarTodo() {
   if (cargando) {
-    console.log('cargarTodo() sigue en curso, se omite esta llamada (probablemente el timer de 60s).');
+    console.log('cargarTodo() sigue en curso, se omite esta llamada (probablemente el timer o un refresco manual encima de otro).');
     return Promise.resolve();
   }
   cargando = true;
@@ -325,7 +301,7 @@ function cargarTodo() {
       return fetchBom().then(function (bomRows) {
         var pendientes = expandirComponentes(wosAbiertas, bomRows);
         return fetchTracking().then(function (trackingDocs) {
-          return crearTrackingFaltante(pendientes, trackingDocs).then(function (trackingFinal) {
+          return sincronizarTracking(pendientes, trackingDocs).then(function (trackingFinal) {
             var componentesFinal = mezclarComponentes(pendientes, trackingFinal);
             var woFinal = construirFilasWO(wosAbiertas, componentesFinal);
             return { wo: woFinal, componentes: componentesFinal };
@@ -336,6 +312,9 @@ function cargarTodo() {
     .then(function (resultado) {
       filasWO = resultado.wo;
       filasComponentes = resultado.componentes;
+      return cargarDisponibilidadComponentes(filasComponentes);
+    })
+    .then(function () {
       renderWorkOrdersTable();
       renderTable();
       renderSemaforoTable();
@@ -352,11 +331,12 @@ function cargarTodo() {
 
 // Trae las Work Orders (Finished Good) de los Branch/Plant de BRANCH_CODES
 // (una consulta por código, mismo patrón ya usado para el inventario), y se
-// queda solo con las que están "abiertas" (WO_STATUS_CODE entre
+// queda solo con las que están "abiertas" (WO_NEXT_STATUS_WO entre
 // WO_ESTATUS_ABIERTO_MIN/MAX) y con cantidad FG pendiente > 0. El rango de
-// estatus se filtra en JS (Number()): WO_STATUS_CODE puede venir como
+// estatus se filtra en JS (Number()): WO_NEXT_STATUS_WO puede venir como
 // texto (ej. "040") y el operador >=/<= del filtro de DOMO no se comportó
-// confiable contra eso.
+// confiable contra eso. Se procesan TODAS las que cumplan -- ya no hay tope
+// de "top N más nuevas".
 function fetchWorkOrdersAbiertas() {
   if (!workOrdersDatasetId) {
     showStatus('Selecciona el dataset de Work Orders en el brick (esquina inferior izquierda, dataset 3).');
@@ -382,7 +362,7 @@ function fetchWorkOrdersAbiertas() {
   return Promise.all(queries).then(function (results) {
     console.log('Respuesta Work Orders (por Branch/Plant):', results);
     var rows = [].concat.apply([], results.map(function (r) { return r || []; }));
-    var abiertas = rows.filter(function (r) {
+    return rows.filter(function (r) {
       var estatus = Number(r[FIELD_WO_ESTATUS]);
       var cantidad = cantidadPendiente(r);
       return (
@@ -391,13 +371,6 @@ function fetchWorkOrdersAbiertas() {
         fechaInicioHastaHoy(r)
       );
     });
-
-    // Solo las WO_TOP_N más nuevas por WO_DATE_START, para no procesar
-    // (y crear tracking de) miles de WO en cada corrida.
-    abiertas.sort(function (a, b) {
-      return new Date(b[FIELD_WO_DATE_START]) - new Date(a[FIELD_WO_DATE_START]);
-    });
-    return abiertas.slice(0, WO_TOP_N);
   });
 }
 
@@ -449,9 +422,12 @@ function fetchBom() {
     });
 }
 
-// Por cada WO abierta, junta sus componentes de BOM (por FINISHED_GOOD_ITEM_NUMBER
-// = item FG de la WO) y calcula cuánto de cada componente hace falta:
-// COMPONENT_QUANTITY (factor de uso por 1 FG) x cantidad FG pendiente.
+// Por cada WO abierta, junta sus componentes de BOM (por FINISHED_GOOD =
+// item FG de la WO) y calcula cuánto de cada componente hace falta:
+// COMPONENT_QUANTITY (factor de uso por 1 FG) x cantidad FG pendiente. La
+// prioridad se calcula una vez por WO (de su WO_NEXT_STATUS_WO) y se le
+// pega a cada componente que genera, porque la tabla de componentes se
+// ordena por prioridad.
 function expandirComponentes(wosAbiertas, bomRows) {
   var bomPorFgItem = {};
   bomRows.forEach(function (b) {
@@ -465,6 +441,7 @@ function expandirComponentes(wosAbiertas, bomRows) {
     var woNumber = String(wo[FIELD_WO_NUMBER]);
     var fgItem = String(wo[FIELD_WO_ITEM]);
     var cantidadFG = cantidadPendiente(wo);
+    var prioridad = prioridadWO(Number(wo[FIELD_WO_ESTATUS]));
     var componentesBom = bomPorFgItem[fgItem] || [];
 
     componentesBom.forEach(function (comp) {
@@ -477,17 +454,54 @@ function expandirComponentes(wosAbiertas, bomRows) {
         componentItem: String(comp[FIELD_BOM_COMPONENT_ITEM]),
         cantidad: cantidadComponente,
         linea: wo[FIELD_WO_LINEA],
-        branchPlant: wo[FIELD_WO_BRANCH_PLANT]
+        branchPlant: wo[FIELD_WO_BRANCH_PLANT],
+        prioridad: prioridad
       });
     });
   });
   return pendientes;
 }
 
+// Paginado: el listado de documentos de AppDB se topa alrededor de 1000 por
+// página. Con potencialmente miles de registros de tracking (sin tope de
+// WO), hay que ir acumulando por offset hasta agotar las páginas.
 function fetchTracking() {
-  return domo.get(TRACKING_DOCS_URL + '?limit=1000').catch(function (err) {
+  var PAGE_SIZE = 1000;
+  var MAX_PAGES = 500;
+  var todos = [];
+  var idsVistos = {};
+
+  function leerPagina(offset, paginaNumero) {
+    if (paginaNumero > MAX_PAGES) {
+      console.warn('fetchTracking(): se alcanzó MAX_PAGES (' + MAX_PAGES + '), se corta la paginación.');
+      return Promise.resolve(todos);
+    }
+    return domo.get(TRACKING_DOCS_URL + '?limit=' + PAGE_SIZE + '&offset=' + offset).then(function (pagina) {
+      if (!Array.isArray(pagina)) {
+        console.warn('fetchTracking(): respuesta inesperada, se corta la paginación.', pagina);
+        return todos;
+      }
+      var nuevos = [];
+      pagina.forEach(function (doc) {
+        var id = doc && doc.id ? String(doc.id) : null;
+        if (!id || !idsVistos[id]) {
+          nuevos.push(doc);
+          if (id) idsVistos[id] = true;
+        }
+      });
+      todos = todos.concat(nuevos);
+      if (pagina.length < PAGE_SIZE) return todos;
+      if (nuevos.length === 0) {
+        console.warn('fetchTracking(): la página no trajo documentos nuevos, se corta la paginación.');
+        return todos;
+      }
+      return leerPagina(offset + pagina.length, paginaNumero + 1);
+    });
+  }
+
+  return leerPagina(0, 1).catch(function (err) {
     logFetchError('Error leyendo tracking de AppDB', err);
-    return [];
+    return todos;
   });
 }
 
@@ -497,49 +511,90 @@ function trackingKey(woNumber, componentItem) {
   return woNumber + '|' + componentItem;
 }
 
-// Para cada componente pendiente sin registro de tracking todavía, crea
-// uno con la fecha/hora en que esta app lo detectó pendiente por primera
-// vez (equivalente al "fechaHoraInsert" manual de antes, pero automático).
-// Si ya existe, se deja tal cual (preserva userPicking/userRelease/fechas
-// ya capturados). Tras crear lo que faltaba, se vuelve a traer el tracking
-// completo para tener los ids reales.
-function crearTrackingFaltante(pendientes, trackingDocs) {
+// Indexa tracking por key. Si por algún motivo llegaran dos documentos con
+// la misma combinación WO+componente (p.ej. AppDB no garantiza un orden
+// estable entre páginas y una corrida alcanzó a crear un duplicado), se
+// queda con el de fecha MÁS ANTIGUA -- así un duplicado recién creado nunca
+// "resetea" visualmente el aging del registro real.
+function indexarTrackingPorKey(trackingDocs) {
   var trackingPorKey = {};
   trackingDocs.forEach(function (doc) {
-    trackingPorKey[trackingKey(doc.content.woNumber, doc.content.componentItem)] = doc;
+    var key = trackingKey(doc.content.woNumber, doc.content.componentItem);
+    var existente = trackingPorKey[key];
+    if (!existente || new Date(doc.content.fechaHoraPendienteDetectada) < new Date(existente.content.fechaHoraPendienteDetectada)) {
+      trackingPorKey[key] = doc;
+    }
+  });
+  return trackingPorKey;
+}
+
+// Sincroniza AppDB contra lo que hoy es pendiente según WO+BOM:
+//  - ALTA: crea tracking para componentes pendientes que todavía no lo tienen,
+//    con la fecha/hora en que esta app lo detectó por primera vez (esa fecha
+//    es la que nunca se vuelve a tocar: es la base del aging).
+//  - BAJA: borra tracking cuya combinación WO+componente ya NO es pendiente
+//    (la WO se cerró, cambió de estatus, o el BOM ya no la incluye) Y que
+//    nunca se tocó (estatus 0, sin userPicking ni userRelease) -- un
+//    registro fantasma sin trabajo no tiene razón de seguir ahí.
+//  - Si se trabajó (se asignó o se liberó) se conserva siempre como
+//    histórico, aunque la combinación ya no exista en WO/BOM.
+function sincronizarTracking(pendientes, trackingDocs) {
+  var trackingPorKey = indexarTrackingPorKey(trackingDocs);
+  var keysPendientes = {};
+  pendientes.forEach(function (p) {
+    keysPendientes[trackingKey(p.woNumber, p.componentItem)] = true;
   });
 
   var faltantes = pendientes.filter(function (p) {
     return !trackingPorKey[trackingKey(p.woNumber, p.componentItem)];
   });
 
-  if (faltantes.length === 0) return Promise.resolve(trackingDocs);
+  var obsoletos = trackingDocs.filter(function (doc) {
+    var key = trackingKey(doc.content.woNumber, doc.content.componentItem);
+    if (keysPendientes[key]) return false;
+    return doc.content.estatus === 0 && !doc.content.userPicking && !doc.content.userRelease;
+  });
 
-  console.log('Creando tracking para ' + faltantes.length + ' componente(s) nuevo(s), en lotes de ' + TRACKING_BATCH_SIZE + '...');
+  var tareas = [];
 
-  // En lotes, NO todo con un solo Promise.all: con miles de componentes
-  // nuevos de golpe (primer arranque con muchas WO/BOM), disparar todas
-  // las peticiones a la vez tronaba el navegador con
-  // ERR_INSUFFICIENT_RESOURCES ("Network Error").
-  return ejecutarEnLotes(faltantes, TRACKING_BATCH_SIZE, function (p) {
-    return domo.post(TRACKING_DOCS_URL, {
-      content: {
-        woNumber: p.woNumber,
-        componentItem: p.componentItem,
-        fechaHoraPendienteDetectada: new Date().toISOString(),
-        estatus: 0
-      }
-    });
-  }).then(function () {
+  if (faltantes.length > 0) {
+    console.log('Creando tracking para ' + faltantes.length + ' componente(s) nuevo(s), en lotes de ' + TRACKING_BATCH_SIZE + '...');
+    // En lotes, NO todo con un solo Promise.all: con miles de componentes
+    // nuevos de golpe (primer arranque sin tope de WO), disparar todas las
+    // peticiones a la vez tronaba el navegador con ERR_INSUFFICIENT_RESOURCES.
+    tareas.push(
+      ejecutarEnLotes(faltantes, TRACKING_BATCH_SIZE, function (p) {
+        return domo.post(TRACKING_DOCS_URL, {
+          content: {
+            woNumber: p.woNumber,
+            componentItem: p.componentItem,
+            fechaHoraPendienteDetectada: new Date().toISOString(),
+            estatus: 0
+          }
+        });
+      })
+    );
+  }
+
+  if (obsoletos.length > 0) {
+    console.log('Eliminando ' + obsoletos.length + ' registro(s) de tracking obsoleto(s) sin tocar...');
+    tareas.push(
+      ejecutarEnLotes(obsoletos, TRACKING_BATCH_SIZE, function (doc) {
+        return domo.delete(TRACKING_DOCS_URL + '/' + doc.id).catch(function (err) {
+          console.error('No se pudo borrar tracking obsoleto ' + doc.id, err);
+        });
+      })
+    );
+  }
+
+  if (tareas.length === 0) return Promise.resolve(trackingDocs);
+  return Promise.all(tareas).then(function () {
     return fetchTracking();
   });
 }
 
 function mezclarComponentes(pendientes, trackingDocs) {
-  var trackingPorKey = {};
-  trackingDocs.forEach(function (doc) {
-    trackingPorKey[trackingKey(doc.content.woNumber, doc.content.componentItem)] = doc;
-  });
+  var trackingPorKey = indexarTrackingPorKey(trackingDocs);
 
   return pendientes.map(function (p) {
     var key = trackingKey(p.woNumber, p.componentItem);
@@ -553,6 +608,7 @@ function mezclarComponentes(pendientes, trackingDocs) {
       linea: p.linea,
       branchPlant: p.branchPlant,
       cantidad: p.cantidad,
+      prioridad: p.prioridad,
       content: trackingDoc
         ? trackingDoc.content
         : { woNumber: p.woNumber, componentItem: p.componentItem, fechaHoraPendienteDetectada: new Date().toISOString(), estatus: 0 }
@@ -607,6 +663,45 @@ function construirFilasWO(wosAbiertas, componentesFinal) {
     });
 }
 
+// ---------- Disponibilidad de inventario (OH) por componente ----------
+// Una sola consulta por componente DISTINTO (no por renglón: muchas WO
+// comparten el mismo componente), en lotes para no disparar cientos de
+// peticiones de golpe. Reutiliza fetchInventoryRows (mismo filtro de
+// branches/localidades excluidas que usa la sugerencia FIFO).
+function cargarDisponibilidadComponentes(filas) {
+  if (!datasetId) return Promise.resolve();
+
+  var itemsDistintos = {};
+  filas.forEach(function (f) {
+    itemsDistintos[f.item] = true;
+  });
+  var items = Object.keys(itemsDistintos);
+  if (items.length === 0) return Promise.resolve();
+
+  console.log('Calculando OH disponible para ' + items.length + ' componente(s) distinto(s)...');
+  return ejecutarEnLotes(items, 20, function (item) {
+    return fetchInventoryRows(item)
+      .then(function (rows) {
+        disponibilidadPorItem[item] = rows.reduce(function (sum, r) {
+          return sum + (Number(r[FIELD_QTY_DISPONIBLE]) || 0);
+        }, 0);
+      })
+      .catch(function (err) {
+        logFetchError('Error calculando OH disponible de ' + item, err);
+        disponibilidadPorItem[item] = null;
+      });
+  });
+}
+
+function disponibilidadDe(item) {
+  return disponibilidadPorItem.hasOwnProperty(item) ? disponibilidadPorItem[item] : undefined;
+}
+
+function cubreInventario(fila) {
+  var disponible = disponibilidadDe(fila.item);
+  return disponible !== null && disponible !== undefined && disponible >= fila.cantidad;
+}
+
 // ---------- Tabla 1: Work Orders (resumen, solo lectura) ----------
 function renderWorkOrdersTable() {
   workOrdersTbody.innerHTML = '';
@@ -636,6 +731,9 @@ function renderWorkOrdersTable() {
 }
 
 // ---------- Tabla 2: Componentes a surtir (Asignar / Release) ----------
+var COMPONENTES_COLSPAN = 14;
+var PRIORIDAD_ORDEN = { P1: 0, P2: 1, P3: 2 };
+
 function renderTable() {
   var filtro = buscarInput.value.trim().toLowerCase();
   var mostrarCompletadas = mostrarCompletadasInput.checked;
@@ -649,12 +747,14 @@ function renderTable() {
     );
   });
 
+  rows = ordenarPorPrioridadYCobertura(rows);
+
   tbody.innerHTML = '';
 
   if (rows.length === 0) {
     var emptyTr = document.createElement('tr');
     var emptyTd = document.createElement('td');
-    emptyTd.colSpan = 11;
+    emptyTd.colSpan = COMPONENTES_COLSPAN;
     emptyTd.className = 'empty-cell';
     emptyTd.textContent = 'Sin componentes pendientes para mostrar.';
     emptyTr.appendChild(emptyTd);
@@ -669,6 +769,23 @@ function renderTable() {
   });
 }
 
+// Orden pedido: primero por prioridad (P1 antes que P2 antes que P3, según
+// WO_NEXT_STATUS_WO), luego lo que el inventario SÍ puede cubrir hoy antes
+// que lo que está corto, y como desempate lo más antiguo primero.
+function ordenarPorPrioridadYCobertura(rows) {
+  return rows.slice().sort(function (a, b) {
+    var pa = PRIORIDAD_ORDEN.hasOwnProperty(a.prioridad) ? PRIORIDAD_ORDEN[a.prioridad] : 3;
+    var pb = PRIORIDAD_ORDEN.hasOwnProperty(b.prioridad) ? PRIORIDAD_ORDEN[b.prioridad] : 3;
+    if (pa !== pb) return pa - pb;
+
+    var cubreA = cubreInventario(a);
+    var cubreB = cubreInventario(b);
+    if (cubreA !== cubreB) return cubreA ? -1 : 1;
+
+    return aging(b.content) - aging(a.content);
+  });
+}
+
 function buildRowGroup(fila) {
   var trs = [buildRow(fila)];
   if (isAlmacen && actionMode && actionMode.key === fila.key && actionMode.type === 'picking' && !actionMode.esEdicion) {
@@ -680,10 +797,14 @@ function buildRowGroup(fila) {
 function buildRow(fila) {
   var c = fila.content;
   var tr = document.createElement('tr');
+  var disponible = disponibilidadDe(fila.item);
 
   tr.appendChild(cell(fila.woNumber));
   tr.appendChild(cell(fila.item));
   tr.appendChild(cell(formatNumber(fila.cantidad), 'numeric'));
+  tr.appendChild(cell(disponible === null || disponible === undefined ? '—' : formatNumber(disponible), 'numeric'));
+  tr.appendChild(buildEstatusInventarioCell(disponible, fila.cantidad));
+  tr.appendChild(cell(fila.prioridad));
   tr.appendChild(cell(fila.linea));
   tr.appendChild(cell(formatDateTime(c.fechaHoraPendienteDetectada)));
   tr.appendChild(cell(ESTATUS_LABELS[c.estatus] !== undefined ? ESTATUS_LABELS[c.estatus] : c.estatus));
@@ -694,6 +815,20 @@ function buildRow(fila) {
   tr.appendChild(cell(formatTiempoRespuesta(c)));
 
   return tr;
+}
+
+function buildEstatusInventarioCell(disponible, cantidadNecesaria) {
+  var td = document.createElement('td');
+  if (disponible === null || disponible === undefined) {
+    td.textContent = '—';
+    return td;
+  }
+  var cubre = disponible >= cantidadNecesaria;
+  var span = document.createElement('span');
+  span.className = 'inv-badge ' + (cubre ? 'inv-badge-ok' : 'inv-badge-corto');
+  span.textContent = cubre ? 'OK' : 'CORTO';
+  td.appendChild(span);
+  return td;
 }
 
 // ---------- ASIGNAR (Picking) + sugerencia FIFO — solo Almacén ----------
@@ -728,6 +863,7 @@ function buildPickingCell(fila) {
     btnEditarPicking.className = 'secondary small';
     btnEditarPicking.textContent = 'Editar';
     btnEditarPicking.addEventListener('click', function () {
+      if (!requireAlmacen()) return;
       actionMode = { key: fila.key, type: 'picking', esEdicion: true, valorInicial: c.userPicking };
       renderTable();
     });
@@ -742,6 +878,7 @@ function buildPickingCell(fila) {
     btnAsignar.disabled = !fila.docId;
     btnAsignar.title = fila.docId ? '' : 'Todavía preparando este registro, refresca en unos segundos.';
     btnAsignar.addEventListener('click', function () {
+      if (!requireAlmacen()) return;
       actionMode = { key: fila.key, type: 'picking', esEdicion: false, valorInicial: CURRENT_USER.label };
       fetchFifoLines(fila);
     });
@@ -752,6 +889,7 @@ function buildPickingCell(fila) {
 }
 
 function confirmarPicking(fila, userPicking) {
+  if (!requireAlmacen()) return;
   if (!userPicking) {
     showStatus('Ingresa el usuario que asigna.');
     return;
@@ -767,6 +905,7 @@ function confirmarPicking(fila, userPicking) {
 }
 
 function editarPicking(fila, userPicking) {
+  if (!requireAlmacen()) return;
   if (!userPicking) {
     showStatus('Ingresa el usuario que asigna.');
     return;
@@ -835,7 +974,7 @@ function fetchInventoryRows(itemCode) {
       results.map(function (r) { return r || []; })
     );
     rows = rows.filter(function (r) {
-      return r[FIELD_LOCATION] !== LOCALIDAD_EXCLUIDA;
+      return LOCALIDADES_EXCLUIDAS.indexOf(r[FIELD_LOCATION]) === -1;
     });
     rows.sort(function (a, b) {
       return new Date(a[FIELD_FIFO_ORDEN]) - new Date(b[FIELD_FIFO_ORDEN]);
@@ -870,7 +1009,7 @@ function buildFifoRow(fila) {
   var tr = document.createElement('tr');
   tr.className = 'fifo-row';
   var td = document.createElement('td');
-  td.colSpan = 11;
+  td.colSpan = COMPONENTES_COLSPAN;
   td.appendChild(renderFifoPanel(fila));
   tr.appendChild(td);
   return tr;
@@ -980,6 +1119,7 @@ function buildReleaseCell(fila) {
     btnEditarRelease.className = 'secondary small';
     btnEditarRelease.textContent = 'Editar';
     btnEditarRelease.addEventListener('click', function () {
+      if (!requireAlmacen()) return;
       actionMode = { key: fila.key, type: 'release', esEdicion: true, valorInicial: c.userRelease };
       renderTable();
     });
@@ -992,6 +1132,7 @@ function buildReleaseCell(fila) {
     btnRelease.className = 'small';
     btnRelease.textContent = 'Release';
     btnRelease.addEventListener('click', function () {
+      if (!requireAlmacen()) return;
       actionMode = { key: fila.key, type: 'release', esEdicion: false, valorInicial: CURRENT_USER.label };
       renderTable();
     });
@@ -1002,6 +1143,7 @@ function buildReleaseCell(fila) {
 }
 
 function confirmarRelease(fila, userRelease) {
+  if (!requireAlmacen()) return;
   if (!userRelease) {
     showStatus('Ingresa el usuario que libera.');
     return;
@@ -1018,6 +1160,7 @@ function confirmarRelease(fila, userRelease) {
 }
 
 function editarRelease(fila, userRelease) {
+  if (!requireAlmacen()) return;
   if (!userRelease) {
     showStatus('Ingresa el usuario que libera.');
     return;
@@ -1026,7 +1169,15 @@ function editarRelease(fila, userRelease) {
   guardarCambios(fila, content);
 }
 
+// Guarda en AppDB y parchea el estado local en memoria en vez de volver a
+// correr cargarTodo() (que vuelve a traer TODAS las Work Orders + TODO el
+// BOM + reconciliar tracking): eso es lo que hacía que cada Asignar/Release
+// se sintiera lentísimo con muchas WO. El ciclo completo de
+// fetch+reconciliación solo corre en la carga inicial, el timer de 10
+// minutos, o "Refrescar" manual -- aquí solo se actualiza el renglón que
+// cambió y el % de la WO a la que pertenece.
 function guardarCambios(fila, content) {
+  if (!requireAlmacen()) return;
   if (!fila.docId) {
     showStatus('Todavía se está preparando el registro de este componente. Refresca e intenta de nuevo.');
     return;
@@ -1037,7 +1188,11 @@ function guardarCambios(fila, content) {
     .put(TRACKING_DOCS_URL + '/' + fila.docId, { content: content })
     .then(function () {
       actionMode = null;
-      return cargarTodo();
+      fila.content = content;
+      actualizarPorcentajeWO(fila.woNumber);
+      renderWorkOrdersTable();
+      renderTable();
+      renderSemaforoTable();
     })
     .catch(function (err) {
       showStatus('No se pudo actualizar: ' + describeError(err));
@@ -1045,6 +1200,16 @@ function guardarCambios(fila, content) {
     .then(function () {
       setLoading(false);
     });
+}
+
+function actualizarPorcentajeWO(woNumber) {
+  var filaWO = filasWO.filter(function (w) { return w.woNumber === woNumber; })[0];
+  if (!filaWO) return;
+  var componentes = filasComponentes.filter(function (fc) { return fc.woNumber === woNumber; });
+  var total = componentes.length;
+  var completados = componentes.filter(function (fc) { return fc.content.estatus === 2; }).length;
+  filaWO.estatus = total === 0 ? 'Sin BOM' : completados === 0 ? 'Pendiente' : completados === total ? 'Completado' : 'En proceso';
+  filaWO.porcentaje = total > 0 ? Math.round((completados / total) * 100) : null;
 }
 
 function buildInlineCapture(placeholder, valorInicial, onConfirm) {
