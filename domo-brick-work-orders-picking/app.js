@@ -36,9 +36,8 @@ var FIELD_WO_ITEM = 'WO_ITEM_NUMBER_SECOND';                  // Item Finished G
 var FIELD_WO_LINEA = 'WO_CAT_CODE_01';                        // Línea/centro de trabajo
 var FIELD_WO_BRANCH_PLANT = 'WO_BRANCH_PLANT';                // Branch/Plant de la orden
 var FIELD_WO_DATE_START = 'WO_DATE_START';                    // Fecha de inicio: se ordena de más antigua a más nueva
-// Cantidad pendiente (FG) = WO_QUANTITY_ORDERED - WO_QUANTITY_COMPLETED.
-var FIELD_WO_QTY_ORDERED = 'WO_QUANTITY_ORDERED';
-var FIELD_WO_QTY_COMPLETED = 'WO_QUANTITY_COMPLETED';
+var FIELD_WO_DELTA = 'Delta';                                 // Cantidad pendiente (FG), ya calculada en el ETL -- ya no se calcula aquí como ordenada - completada
+var FIELD_WO_COSTO = 'CostoOrden';                            // Costo que representa la WO
 var FIELD_WO_ESTATUS = 'WO_NEXT_STATUS_WO';                   // Campo de estatus de la orden: también define la Prioridad (ver prioridadWO)
 
 // "Abierta" = WO_NEXT_STATUS_WO entre estos dos valores (inclusive).
@@ -433,7 +432,7 @@ function fetchWorkOrdersAbiertas() {
     return Promise.resolve([]);
   }
 
-  var fields = [FIELD_WO_NUMBER, FIELD_WO_ITEM, FIELD_WO_LINEA, FIELD_WO_BRANCH_PLANT, FIELD_WO_DATE_START, FIELD_WO_QTY_ORDERED, FIELD_WO_QTY_COMPLETED, FIELD_WO_ESTATUS];
+  var fields = [FIELD_WO_NUMBER, FIELD_WO_ITEM, FIELD_WO_LINEA, FIELD_WO_BRANCH_PLANT, FIELD_WO_DATE_START, FIELD_WO_DELTA, FIELD_WO_COSTO, FIELD_WO_ESTATUS];
 
   var queries = BRANCH_CODES.map(function (branchCode) {
     var filter = buildFieldFilter(FIELD_WO_BRANCH_PLANT, branchCode);
@@ -481,12 +480,10 @@ function dedupeWorkOrders(rows) {
   return resultado;
 }
 
-// No hay un campo directo de "cantidad pendiente" en el dataset de Work
-// Orders: se calcula como ordenada - completada (a nivel Finished Good).
+// Cantidad pendiente (FG) ya viene calculada desde el ETL en la columna
+// Delta -- ya no se calcula aquí como ordenada - completada.
 function cantidadPendiente(wo) {
-  var ordenada = Number(wo[FIELD_WO_QTY_ORDERED]) || 0;
-  var completada = Number(wo[FIELD_WO_QTY_COMPLETED]) || 0;
-  return ordenada - completada;
+  return Number(wo[FIELD_WO_DELTA]) || 0;
 }
 
 // Solo WO cuya fecha de inicio ya llegó (<= hoy, comparando hasta el final
@@ -778,6 +775,8 @@ function construirFilasWO(wosAbiertas, componentesFinal) {
         item: wo[FIELD_WO_ITEM],
         linea: wo[FIELD_WO_LINEA],
         cantidad: cantidadPendiente(wo),
+        costo: Number(wo[FIELD_WO_COSTO]) || 0,
+        prioridad: prioridadWO(Number(wo[FIELD_WO_ESTATUS])),
         fechaInicio: wo[FIELD_WO_DATE_START],
         estatus: estatus,
         porcentaje: total > 0 ? Math.round((completados / total) * 100) : null
@@ -865,7 +864,7 @@ function renderWorkOrdersTable() {
   if (filasWO.length === 0) {
     var emptyTr = document.createElement('tr');
     var emptyTd = document.createElement('td');
-    emptyTd.colSpan = 7;
+    emptyTd.colSpan = 9;
     emptyTd.className = 'empty-cell';
     emptyTd.textContent = 'Sin Work Orders abiertas para mostrar.';
     emptyTr.appendChild(emptyTd);
@@ -879,6 +878,8 @@ function renderWorkOrdersTable() {
     tr.appendChild(cell(fila.item));
     tr.appendChild(cell(fila.linea));
     tr.appendChild(cell(formatNumber(fila.cantidad), 'numeric'));
+    tr.appendChild(cell(formatNumber(fila.costo), 'numeric'));
+    tr.appendChild(buildPrioridadCell(fila.prioridad));
     tr.appendChild(cell(formatDateTime(fila.fechaInicio)));
     tr.appendChild(cell(fila.estatus));
     tr.appendChild(cell(fila.porcentaje === null ? 'Sin BOM' : fila.porcentaje + '%', 'numeric'));
@@ -1516,13 +1517,15 @@ function buildSemaforoCell(c) {
 
 // ---------- Exportar a CSV ----------
 function exportarWorkOrders() {
-  var headers = ['Work Order', 'Item (FG)', 'Línea', 'Cantidad pendiente', 'Fecha inicio', 'Estatus', '% Cumplimiento'];
+  var headers = ['Work Order', 'Item (FG)', 'Línea', 'Cantidad pendiente', 'Costo', 'Prioridad', 'Fecha inicio', 'Estatus', '% Cumplimiento'];
   var rows = filasWO.map(function (fila) {
     return [
       fila.woNumber,
       fila.item,
       fila.linea,
       fila.cantidad,
+      fila.costo,
+      fila.prioridad,
       formatDateTime(fila.fechaInicio),
       fila.estatus,
       fila.porcentaje === null ? 'Sin BOM' : fila.porcentaje + '%'
