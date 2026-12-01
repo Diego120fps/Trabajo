@@ -286,7 +286,21 @@ function prioridadWO(estatusValor) {
 }
 
 // ---------- Fuente de datos: Work Orders abiertas + BOM + tracking ----------
-var cargando = false; // evita que el timer dispare una corrida nueva encima de una que sigue en curso
+// cargarTodo() ya NO espera a que termine de sincronizar AppDB (crear
+// tracking faltante / borrar obsoleto) ni a calcular el OH disponible antes
+// de pintar las tablas: eso es lo que hacía que tardara varios minutos sin
+// terminar al quitar el tope de WO (AppDB no tiene un insertado masivo --
+// cada documento nuevo es un POST aparte). Ahora:
+//  1) Se lee WO + BOM + tracking YA EXISTENTE en AppDB (solo lecturas) y se
+//     pinta de inmediato con eso.
+//  2) En segundo plano, sin bloquear lo ya pintado, se crea/borra lo que
+//     haga falta en AppDB (sincronizarTrackingEnSegundoPlano) y se calcula
+//     el OH disponible por componente (cargarDisponibilidadEnSegundoPlano);
+//     cuando cualquiera de los dos termina, se repinta para reflejarlo
+//     (p.ej. el botón "Asignar" se habilita en cuanto su tracking ya existe).
+var cargando = false; // evita que el timer dispare una corrida "rápida" nueva encima de otra en curso
+var sincronizando = false; // evita que se dupliquen las corridas de alta/baja de tracking en AppDB
+var calculandoDisponibilidad = false; // evita que se dupliquen las corridas de OH disponible
 
 function cargarTodo() {
   if (cargando) {
@@ -296,28 +310,21 @@ function cargarTodo() {
   cargando = true;
   setLoading(true);
   showStatus('');
+  var t0 = Date.now();
   return fetchWorkOrdersAbiertas()
     .then(function (wosAbiertas) {
+      console.log('[cargarTodo] WO abiertas: ' + wosAbiertas.length + ' (' + (Date.now() - t0) + 'ms)');
       return fetchBom().then(function (bomRows) {
+        console.log('[cargarTodo] BOM: ' + bomRows.length + ' renglón(es) (' + (Date.now() - t0) + 'ms)');
         var pendientes = expandirComponentes(wosAbiertas, bomRows);
+        console.log('[cargarTodo] Componentes pendientes (WO x BOM): ' + pendientes.length + ' (' + (Date.now() - t0) + 'ms)');
         return fetchTracking().then(function (trackingDocs) {
-          return sincronizarTracking(pendientes, trackingDocs).then(function (trackingFinal) {
-            var componentesFinal = mezclarComponentes(pendientes, trackingFinal);
-            var woFinal = construirFilasWO(wosAbiertas, componentesFinal);
-            return { wo: woFinal, componentes: componentesFinal };
-          });
+          console.log('[cargarTodo] Tracking leído de AppDB: ' + trackingDocs.length + ' documento(s) (' + (Date.now() - t0) + 'ms)');
+          actualizarYRenderizar(wosAbiertas, pendientes, trackingDocs);
+          console.log('[cargarTodo] Primer render listo (' + (Date.now() - t0) + 'ms)');
+          sincronizarTrackingEnSegundoPlano(wosAbiertas, pendientes, trackingDocs);
         });
       });
-    })
-    .then(function (resultado) {
-      filasWO = resultado.wo;
-      filasComponentes = resultado.componentes;
-      return cargarDisponibilidadComponentes(filasComponentes);
-    })
-    .then(function () {
-      renderWorkOrdersTable();
-      renderTable();
-      renderSemaforoTable();
     })
     .catch(function (err) {
       logFetchError('Error general en cargarTodo()', err);
@@ -326,6 +333,68 @@ function cargarTodo() {
     .then(function () {
       cargando = false;
       setLoading(false);
+    });
+}
+
+// Mezcla pendientes + tracking (lo que haya en ese momento), actualiza el
+// estado en memoria, pinta las 3 vistas, y dispara el cálculo de OH
+// disponible en segundo plano (no bloquea este render).
+function actualizarYRenderizar(wosAbiertas, pendientes, trackingDocs) {
+  var componentesFinal = mezclarComponentes(pendientes, trackingDocs);
+  var woFinal = construirFilasWO(wosAbiertas, componentesFinal);
+  filasWO = woFinal;
+  filasComponentes = componentesFinal;
+  renderWorkOrdersTable();
+  renderTable();
+  renderSemaforoTable();
+  cargarDisponibilidadEnSegundoPlano(componentesFinal);
+}
+
+// Crea el tracking faltante y borra el obsoleto en AppDB (sincronizarTracking,
+// ver más abajo) SIN bloquear el render ya hecho. Al terminar, vuelve a
+// mezclar con el tracking final y repinta -- así los botones "Asignar" que
+// estaban deshabilitados por falta de docId se habilitan solos, sin que el
+// usuario tenga que refrescar a mano.
+function sincronizarTrackingEnSegundoPlano(wosAbiertas, pendientes, trackingDocs) {
+  if (sincronizando) {
+    console.log('sincronizarTracking() sigue en curso, se omite esta corrida.');
+    return;
+  }
+  sincronizando = true;
+  var t0 = Date.now();
+  sincronizarTracking(pendientes, trackingDocs)
+    .then(function (trackingFinal) {
+      console.log('[sincronizarTracking] listo (' + (Date.now() - t0) + 'ms)');
+      actualizarYRenderizar(wosAbiertas, pendientes, trackingFinal);
+    })
+    .catch(function (err) {
+      logFetchError('Error sincronizando tracking en AppDB', err);
+    })
+    .then(function () {
+      sincronizando = false;
+    });
+}
+
+// Calcula el OH disponible por componente distinto (lecturas de inventario,
+// en lotes) SIN bloquear el render ya hecho. Al terminar, solo repinta la
+// tabla de componentes (no vuelve a tocar WO/BOM/tracking).
+function cargarDisponibilidadEnSegundoPlano(componentesFinal) {
+  if (calculandoDisponibilidad) {
+    console.log('cargarDisponibilidadComponentes() sigue en curso, se omite esta corrida.');
+    return;
+  }
+  calculandoDisponibilidad = true;
+  var t0 = Date.now();
+  cargarDisponibilidadComponentes(componentesFinal)
+    .then(function () {
+      console.log('[cargarDisponibilidadComponentes] listo (' + (Date.now() - t0) + 'ms)');
+      renderTable();
+    })
+    .catch(function (err) {
+      logFetchError('Error calculando disponibilidad de componentes', err);
+    })
+    .then(function () {
+      calculandoDisponibilidad = false;
     });
 }
 
