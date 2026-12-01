@@ -783,7 +783,10 @@ function construirFilasWO(wosAbiertas, componentesFinal) {
       };
     })
     .sort(function (a, b) {
-      return new Date(a.fechaInicio) - new Date(b.fechaInicio);
+      var pa = PRIORIDAD_ORDEN.hasOwnProperty(a.prioridad) ? PRIORIDAD_ORDEN[a.prioridad] : 3;
+      var pb = PRIORIDAD_ORDEN.hasOwnProperty(b.prioridad) ? PRIORIDAD_ORDEN[b.prioridad] : 3;
+      if (pa !== pb) return pa - pb;
+      return b.costo - a.costo;
     });
 }
 
@@ -878,7 +881,7 @@ function renderWorkOrdersTable() {
     tr.appendChild(cell(fila.item));
     tr.appendChild(cell(fila.linea));
     tr.appendChild(cell(formatNumber(fila.cantidad), 'numeric'));
-    tr.appendChild(cell(formatNumber(fila.costo), 'numeric'));
+    tr.appendChild(cell(formatCurrency(fila.costo), 'numeric'));
     tr.appendChild(buildPrioridadCell(fila.prioridad));
     tr.appendChild(cell(formatDateTime(fila.fechaInicio)));
     tr.appendChild(cell(fila.estatus));
@@ -975,7 +978,7 @@ function buildRow(fila) {
   tr.appendChild(cell(formatDateTime(c.fechaHoraPicking)));
   tr.appendChild(buildReleaseCell(fila));
   tr.appendChild(cell(formatDateTime(c.fechaHoraRelease)));
-  tr.appendChild(cell(formatTiempoRespuesta(c)));
+  tr.appendChild(cell(formatTiempoRespuestaHoras(c)));
 
   return tr;
 }
@@ -1562,7 +1565,7 @@ function exportarComponentes() {
       formatDateTime(c.fechaHoraPicking),
       c.userRelease,
       formatDateTime(c.fechaHoraRelease),
-      formatTiempoRespuesta(c)
+      formatTiempoRespuestaHoras(c)
     ];
   });
   descargarCSV('componentes_' + timestampArchivo() + '.csv', headers, rows);
@@ -1631,6 +1634,10 @@ function formatNumber(n) {
   return typeof n === 'number' ? n.toLocaleString('es-MX') : n;
 }
 
+function formatCurrency(n) {
+  return typeof n === 'number' ? n.toLocaleString('es-MX', { style: 'currency', currency: 'MXN' }) : n;
+}
+
 function formatDateTime(iso) {
   if (!iso) return '';
   var d = new Date(iso);
@@ -1643,6 +1650,19 @@ function formatTiempoRespuesta(c) {
   var minutos = Math.floor(segundos / 60);
   var restoSeg = Math.round(segundos % 60);
   var etiqueta = minutos > 0 ? minutos + 'm ' + restoSeg + 's' : restoSeg + 's';
+  return typeof c.tiempoRespuestaSegundos === 'number' ? etiqueta : etiqueta + ' (en curso)';
+}
+
+// Igual que formatTiempoRespuesta() pero en horas: se usa en la tabla de
+// Componentes a surtir, donde el tiempo puede ser de varias horas (ya no
+// hay tope de WO). El Semáforo se deja en minutos/segundos porque sus
+// umbrales de color (AGING_AMARILLO_MIN/ROJO_MIN) son en minutos.
+function formatTiempoRespuestaHoras(c) {
+  var segundos = aging(c);
+  if (segundos < 0) segundos = 0;
+  var horas = Math.floor(segundos / 3600);
+  var minutosResto = Math.floor((segundos % 3600) / 60);
+  var etiqueta = horas + 'h ' + minutosResto + 'm';
   return typeof c.tiempoRespuestaSegundos === 'number' ? etiqueta : etiqueta + ' (en curso)';
 }
 
