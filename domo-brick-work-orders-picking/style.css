@@ -419,3 +419,27 @@ table.fifo-table td {
   background: #fdedec;
   color: #c0392b;
 }
+
+.prioridad-badge {
+  padding: 2px 8px;
+  border-radius: 10px;
+  font-weight: 600;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.prioridad-p1 {
+  background: #fdedec;
+  color: #c0392b;
+}
+
+.prioridad-p2 {
+  background: #fef9e7;
+  color: #b7950b;
+}
+
+.prioridad-p3 {
+  background: #eaf2fd;
+  color: #1a5fb4;
+}

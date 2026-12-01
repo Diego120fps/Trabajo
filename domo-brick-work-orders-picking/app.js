@@ -97,8 +97,10 @@ var userLabelEl = document.getElementById('userLabel');
 var roleBadgeEl = document.getElementById('roleBadge');
 
 var btnRefrescar = document.getElementById('btnRefrescar');
+var btnExportarWO = document.getElementById('btnExportarWO');
 var workOrdersTbody = document.querySelector('#workOrdersTable tbody');
 
+var btnExportarComponentes = document.getElementById('btnExportarComponentes');
 var buscarInput = document.getElementById('buscarInput');
 var mostrarCompletadasInput = document.getElementById('mostrarCompletadasInput');
 var statusMsg = document.getElementById('statusMsg');
@@ -141,8 +143,10 @@ function init() {
   tabBtnSemaforo.addEventListener('click', function () { switchTab('semaforo'); });
 
   btnRefrescar.addEventListener('click', cargarTodo);
+  btnExportarWO.addEventListener('click', exportarWorkOrders);
   buscarInput.addEventListener('input', renderTable);
   mostrarCompletadasInput.addEventListener('change', renderTable);
+  btnExportarComponentes.addEventListener('click', exportarComponentes);
 
   buscarSemaforoInput.addEventListener('input', renderSemaforoTable);
   mostrarCompletadasSemaforoInput.addEventListener('change', renderSemaforoTable);
@@ -803,7 +807,10 @@ function renderWorkOrdersTable() {
 var COMPONENTES_COLSPAN = 14;
 var PRIORIDAD_ORDEN = { P1: 0, P2: 1, P3: 2 };
 
-function renderTable() {
+// Mismo filtro/orden que se ve en pantalla; se reutiliza para exportar a
+// CSV exactamente lo que el usuario está viendo (filtro de búsqueda,
+// mostrar completados, y el orden por prioridad/cobertura).
+function filasComponentesVisibles() {
   var filtro = buscarInput.value.trim().toLowerCase();
   var mostrarCompletadas = mostrarCompletadasInput.checked;
   var rows = filasComponentes.filter(function (fila) {
@@ -815,8 +822,11 @@ function renderTable() {
       (fila.item || '').toLowerCase().indexOf(filtro) !== -1
     );
   });
+  return ordenarPorPrioridadYCobertura(rows);
+}
 
-  rows = ordenarPorPrioridadYCobertura(rows);
+function renderTable() {
+  var rows = filasComponentesVisibles();
 
   tbody.innerHTML = '';
 
@@ -873,7 +883,7 @@ function buildRow(fila) {
   tr.appendChild(cell(formatNumber(fila.cantidad), 'numeric'));
   tr.appendChild(cell(disponible === null || disponible === undefined ? '—' : formatNumber(disponible), 'numeric'));
   tr.appendChild(buildEstatusInventarioCell(disponible, fila.cantidad));
-  tr.appendChild(cell(fila.prioridad));
+  tr.appendChild(buildPrioridadCell(fila.prioridad));
   tr.appendChild(cell(fila.linea));
   tr.appendChild(cell(formatDateTime(c.fechaHoraPendienteDetectada)));
   tr.appendChild(cell(ESTATUS_LABELS[c.estatus] !== undefined ? ESTATUS_LABELS[c.estatus] : c.estatus));
@@ -898,6 +908,27 @@ function buildEstatusInventarioCell(disponible, cantidadNecesaria) {
   span.textContent = cubre ? 'OK' : 'CORTO';
   td.appendChild(span);
   return td;
+}
+
+// P1 rojo, P2 amarillo, P3 azul -- mismo patrón visual que el badge de
+// Estatus Inventario (OK/CORTO).
+function buildPrioridadCell(prioridad) {
+  var td = document.createElement('td');
+  if (!prioridad) {
+    td.textContent = '—';
+    return td;
+  }
+  var span = document.createElement('span');
+  span.className = 'prioridad-badge ' + prioridadClase(prioridad);
+  span.textContent = prioridad;
+  td.appendChild(span);
+  return td;
+}
+
+function prioridadClase(prioridad) {
+  if (prioridad === 'P1') return 'prioridad-p1';
+  if (prioridad === 'P2') return 'prioridad-p2';
+  return 'prioridad-p3';
 }
 
 // ---------- ASIGNAR (Picking) + sugerencia FIFO — solo Almacén ----------
@@ -1398,6 +1429,88 @@ function buildSemaforoCell(c) {
   dot.className = 'semaforo-dot semaforo-' + nivelSemaforo(c);
   td.appendChild(dot);
   return td;
+}
+
+// ---------- Exportar a CSV ----------
+function exportarWorkOrders() {
+  var headers = ['Work Order', 'Item (FG)', 'Línea', 'Cantidad pendiente', 'Fecha inicio', 'Estatus', '% Cumplimiento'];
+  var rows = filasWO.map(function (fila) {
+    return [
+      fila.woNumber,
+      fila.item,
+      fila.linea,
+      fila.cantidad,
+      formatDateTime(fila.fechaInicio),
+      fila.estatus,
+      fila.porcentaje === null ? 'Sin BOM' : fila.porcentaje + '%'
+    ];
+  });
+  descargarCSV('work_orders_' + timestampArchivo() + '.csv', headers, rows);
+}
+
+// Exporta exactamente lo que se ve en la tabla de componentes (mismo
+// filtro de búsqueda, "mostrar completados" y orden por prioridad/cobertura
+// que filasComponentesVisibles() usa para pintar).
+function exportarComponentes() {
+  var headers = [
+    'Work Order', 'Componente', 'Cantidad necesaria', 'OH Disponible', 'Estatus Inventario',
+    'Prioridad', 'Línea', 'Pendiente desde', 'Estatus', 'User Picking', 'Fecha/Hora Picking',
+    'User Release', 'Fecha/Hora Release', 'Tiempo de respuesta'
+  ];
+  var rows = filasComponentesVisibles().map(function (fila) {
+    var c = fila.content;
+    var disponible = disponibilidadDe(fila.item);
+    var disponibleTexto = disponible === null || disponible === undefined ? '' : disponible;
+    var estatusInvTexto = disponible === null || disponible === undefined ? '' : (disponible >= fila.cantidad ? 'OK' : 'CORTO');
+    return [
+      fila.woNumber,
+      fila.item,
+      fila.cantidad,
+      disponibleTexto,
+      estatusInvTexto,
+      fila.prioridad,
+      fila.linea,
+      formatDateTime(c.fechaHoraPendienteDetectada),
+      ESTATUS_LABELS[c.estatus] !== undefined ? ESTATUS_LABELS[c.estatus] : c.estatus,
+      c.userPicking,
+      formatDateTime(c.fechaHoraPicking),
+      c.userRelease,
+      formatDateTime(c.fechaHoraRelease),
+      formatTiempoRespuesta(c)
+    ];
+  });
+  descargarCSV('componentes_' + timestampArchivo() + '.csv', headers, rows);
+}
+
+function descargarCSV(filename, headers, rows) {
+  var lineas = [headers.map(csvEscape).join(',')];
+  rows.forEach(function (row) {
+    lineas.push(row.map(csvEscape).join(','));
+  });
+  // BOM (﻿) al inicio para que Excel detecte UTF-8 y no rompa acentos.
+  var blob = new Blob(['﻿' + lineas.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+  var url = URL.createObjectURL(blob);
+  var link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+function csvEscape(value) {
+  var s = value === undefined || value === null ? '' : String(value);
+  if (/[",\n\r]/.test(s)) {
+    s = '"' + s.replace(/"/g, '""') + '"';
+  }
+  return s;
+}
+
+function timestampArchivo() {
+  var d = new Date();
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  return d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '_' + pad(d.getHours()) + pad(d.getMinutes());
 }
 
 // ---------- Helpers ----------

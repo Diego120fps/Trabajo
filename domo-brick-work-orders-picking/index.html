@@ -28,7 +28,10 @@
 
       <div class="section-header">
         <h3>Work Orders abiertas</h3>
-        <button id="btnRefrescar" class="secondary small">Refrescar</button>
+        <span>
+          <button id="btnRefrescar" class="secondary small">Refrescar</button>
+          <button id="btnExportarWO" class="secondary small">Exportar CSV</button>
+        </span>
       </div>
       <span class="hint">
         No hay alta manual: esta tabla se genera sola a partir de las Work Orders abiertas (Finished Good).
@@ -55,6 +58,7 @@
 
       <div class="section-header">
         <h3>Componentes a surtir</h3>
+        <button id="btnExportarComponentes" class="secondary small">Exportar CSV</button>
       </div>
       <span class="hint">Un renglón por componente de BOM x Work Order. Solo Almacén puede Asignar/Release.</span>
       <div class="filters-row">
