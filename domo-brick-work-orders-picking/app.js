@@ -789,10 +789,36 @@ function construirFilasWO(wosAbiertas, componentesFinal) {
 }
 
 // ---------- Disponibilidad de inventario (OH) por componente ----------
-// Una sola consulta por componente DISTINTO (no por renglón: muchas WO
-// comparten el mismo componente), en lotes para no disparar cientos de
-// peticiones de golpe. Reutiliza fetchInventoryRows (mismo filtro de
-// branches/localidades excluidas que usa la sugerencia FIFO).
+// Antes esto hacía UNA consulta por componente DISTINTO (en lotes de 20):
+// con cientos de componentes, aunque en lotes, son muchas idas y vueltas y
+// tardaba varios minutos en aparecer. Ahora se trae el inventario COMPLETO
+// del branch en una sola consulta (una por BRANCH_CODES, igual que las
+// demás fuentes) y se suma por componente en el navegador -- mismo patrón
+// que ya se usa para WO/BOM (traer todo de golpe y filtrar/agrupar en JS).
+var OH_LIMIT = 200000;
+
+function fetchInventarioCompleto() {
+  var fields = [FIELD_ITEM_INV, FIELD_LOCATION, FIELD_QTY_DISPONIBLE];
+
+  var queries = BRANCH_CODES.map(function (branchCode) {
+    var filter = buildFieldFilter(FIELD_BRANCH_PLANT, branchCode);
+    var query =
+      '/data/v1/' + datasetId +
+      '?fields=' + fields.join() +
+      '&filter=' + filter +
+      '&limit=' + OH_LIMIT;
+    console.log('Query inventario completo para OH (Branch/Plant ' + branchCode + '):', query);
+    return domo.get(query);
+  });
+
+  return Promise.all(queries).then(function (results) {
+    var rows = [].concat.apply([], results.map(function (r) { return r || []; }));
+    return rows.filter(function (r) {
+      return LOCALIDADES_EXCLUIDAS.indexOf(r[FIELD_LOCATION]) === -1;
+    });
+  });
+}
+
 function cargarDisponibilidadComponentes(filas) {
   if (!datasetId) return Promise.resolve();
 
@@ -803,19 +829,24 @@ function cargarDisponibilidadComponentes(filas) {
   var items = Object.keys(itemsDistintos);
   if (items.length === 0) return Promise.resolve();
 
-  console.log('Calculando OH disponible para ' + items.length + ' componente(s) distinto(s)...');
-  return ejecutarEnLotes(items, 20, function (item) {
-    return fetchInventoryRows(item)
-      .then(function (rows) {
-        disponibilidadPorItem[item] = rows.reduce(function (sum, r) {
-          return sum + (Number(r[FIELD_QTY_DISPONIBLE]) || 0);
-        }, 0);
-      })
-      .catch(function (err) {
-        logFetchError('Error calculando OH disponible de ' + item, err);
+  console.log('Calculando OH disponible para ' + items.length + ' componente(s) distinto(s): trayendo inventario completo del branch de una sola vez...');
+  return fetchInventarioCompleto()
+    .then(function (rows) {
+      var sumaPorItem = {};
+      rows.forEach(function (r) {
+        var item = String(r[FIELD_ITEM_INV]);
+        sumaPorItem[item] = (sumaPorItem[item] || 0) + (Number(r[FIELD_QTY_DISPONIBLE]) || 0);
+      });
+      items.forEach(function (item) {
+        disponibilidadPorItem[item] = sumaPorItem.hasOwnProperty(item) ? sumaPorItem[item] : 0;
+      });
+    })
+    .catch(function (err) {
+      logFetchError('Error calculando OH disponible (inventario completo)', err);
+      items.forEach(function (item) {
         disponibilidadPorItem[item] = null;
       });
-  });
+    });
 }
 
 function disponibilidadDe(item) {
