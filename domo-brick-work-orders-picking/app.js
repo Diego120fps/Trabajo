@@ -452,6 +452,7 @@ function fetchWorkOrdersAbiertas() {
   return Promise.all(queries).then(function (results) {
     console.log('Respuesta Work Orders (por Branch/Plant):', results);
     var rows = [].concat.apply([], results.map(function (r) { return r || []; }));
+    rows = dedupeWorkOrders(rows);
     return rows.filter(function (r) {
       var estatus = Number(r[FIELD_WO_ESTATUS]);
       var cantidad = cantidadPendiente(r);
@@ -462,6 +463,22 @@ function fetchWorkOrdersAbiertas() {
       );
     });
   });
+}
+
+// Si el dataset de Work Orders trae más de un renglón para la misma
+// WO_DOC_NUMBER (p.ej. varias operaciones/secuencias de la misma orden), se
+// conserva solo el primero -- de lo contrario cada componente de esa WO se
+// duplicaría tantas veces como renglones tenga en el origen.
+function dedupeWorkOrders(rows) {
+  var vistos = {};
+  var resultado = [];
+  rows.forEach(function (r) {
+    var wo = String(r[FIELD_WO_NUMBER]);
+    if (vistos[wo]) return;
+    vistos[wo] = true;
+    resultado.push(r);
+  });
+  return resultado;
 }
 
 // No hay un campo directo de "cantidad pendiente" en el dataset de Work
@@ -549,7 +566,25 @@ function expandirComponentes(wosAbiertas, bomRows) {
       });
     });
   });
-  return pendientes;
+  return dedupePendientes(pendientes);
+}
+
+// Si el dataset de origen (Work Orders o BOM) trae más de un renglón para
+// la misma combinación WO+componente -- por ejemplo, la misma WO repetida
+// por varias operaciones/secuencias, o un renglón de BOM duplicado --, aquí
+// se colapsa a uno solo (se conserva el primero). Sin esto, la tabla de
+// componentes mostraba el mismo renglón repetido aunque la fuente que se
+// revisara a mano pareciera tener un solo registro.
+function dedupePendientes(pendientes) {
+  var vistos = {};
+  var resultado = [];
+  pendientes.forEach(function (p) {
+    var key = trackingKey(p.woNumber, p.componentItem);
+    if (vistos[key]) return;
+    vistos[key] = true;
+    resultado.push(p);
+  });
+  return resultado;
 }
 
 // Paginado: el listado de documentos de AppDB se topa alrededor de 1000 por
