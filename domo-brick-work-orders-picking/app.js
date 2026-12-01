@@ -366,7 +366,16 @@ function sincronizarTrackingEnSegundoPlano(wosAbiertas, pendientes, trackingDocs
   }
   sincronizando = true;
   var t0 = Date.now();
-  sincronizarTracking(pendientes, trackingDocs)
+  // Promise.resolve().then(...) envuelve la llamada: si sincronizarTracking()
+  // (o actualizarYRenderizar dentro del .then) llegara a tirar un error de
+  // forma síncrona en vez de rechazar una promesa, aquí se convierte en un
+  // rechazo normal -- así el .catch/.then de abajo SIEMPRE corre y
+  // "sincronizando" nunca se queda atascado en true (lo que dejaría esta
+  // sincronización muerta para siempre, en todos los refrescos futuros).
+  Promise.resolve()
+    .then(function () {
+      return sincronizarTracking(pendientes, trackingDocs);
+    })
     .then(function (trackingFinal) {
       console.log('[sincronizarTracking] listo (' + (Date.now() - t0) + 'ms)');
       actualizarYRenderizar(wosAbiertas, pendientes, trackingFinal);
@@ -389,7 +398,15 @@ function cargarDisponibilidadEnSegundoPlano(componentesFinal) {
   }
   calculandoDisponibilidad = true;
   var t0 = Date.now();
-  cargarDisponibilidadComponentes(componentesFinal)
+  // Mismo blindaje que en sincronizarTrackingEnSegundoPlano: si
+  // cargarDisponibilidadComponentes() tirara un error síncrono en vez de
+  // rechazar una promesa, "calculandoDisponibilidad" se quedaría en true
+  // para siempre y OH/Estatus Inventario se verían como "—" en todos los
+  // refrescos futuros, sin ningún error visible.
+  Promise.resolve()
+    .then(function () {
+      return cargarDisponibilidadComponentes(componentesFinal);
+    })
     .then(function () {
       console.log('[cargarDisponibilidadComponentes] listo (' + (Date.now() - t0) + 'ms)');
       renderTable();
