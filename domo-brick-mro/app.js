@@ -1,6 +1,23 @@
 (function(){
 'use strict';
 var domo=window.domo;
+// ===== Dataset de órdenes de compra (dataset0 del brick) =====
+// Ajusta aquí los nombres de columna si cambian en el dataset.
+var PO_DATASET=(window.datasets&&window.datasets[0])||'dataset0';
+var PO_F={
+  planta:'Planta',
+  item:'PO_ITEM_NUMBER',
+  ordenada:'PO_UNITS_ORDER_TRANSACTION_QUANTITY',
+  recibida:'PO_UNITS_RECEIVED',
+  monto:'PO_AMOUNT_EXTENDED_PRICE',
+  fecha:'PO_DATE_SCHEDULED_PICK'
+};
+// Columnas informativas: se usa la primera que exista en el dataset.
+var PO_F_ORDEN=['PO_NUMBER','PO_ORDER_NUMBER','PO_DOCUMENT_NUMBER','PO_DOC_NUMBER','ORDER_NUMBER','PO_NUM','DOCUMENT_NUMBER'];
+var PO_F_LINEA=['PO_LINE_NUMBER','PO_LINE','LINE_NUMBER'];
+var PO_F_TIPO=['PO_ORDER_TYPE','PO_DOCUMENT_TYPE','ORDER_TYPE'];
+var PO_F_PROV=['PO_SUPPLIER_NAME','SUPPLIER_NAME','PO_VENDOR_NAME','VENDOR_NAME','PO_SUPPLIER','SUPPLIER'];
+var PO_PAGE=5000, PO_MAX_PAGES=200;
 
 // ================= Configuración =================
 var CAT_COLLECTION='mro_catalogo';
@@ -17,7 +34,7 @@ var PLANTAS=['AMP','PLATAFORMA','CALLE2'];
 var DOCS=function(c){return '/domo/datastores/v1/collections/'+c+'/documents';};
 var CAT_URL=DOCS(CAT_COLLECTION), MOV_URL=DOCS(MOV_COLLECTION), SOL_URL=DOCS(SOL_COLLECTION), USR_URL=DOCS(USR_COLLECTION), IMG_URL=DOCS(IMG_COLLECTION);
 var REFRESH_MS=300000, PAGE=1000;
-var TABS=['Inventario','Solicitar','Entregas','Movimientos','Catalogo','Etiquetas','Usuarios'];
+var TABS=['Inventario','Solicitar','Entregas','Movimientos','Catalogo','Etiquetas','Ordenes','Usuarios'];
 // Pestañas visibles para usuarios no registrados en mro_usuarios.
 var TABS_PUBLICAS=['Inventario','Solicitar'];
 
@@ -80,6 +97,11 @@ function init(){
   $('btnQuitarImg').onclick=function(){imgPendiente='QUITAR';$('catImgInput').value='';renderCatImgPreview();};
   $('bulkImgInput').addEventListener('change',cargarImagenesMasivas);
   $('imgModalCerrar').onclick=cerrarImagen;
+  // Órdenes pendientes
+  $('btnRefrescarOrdenes').onclick=function(){cargarOrdenes(true);};
+  ['filtroPlantaOrd','buscarOrd','filtroVencOrd'].forEach(function(id){$(id).addEventListener('input',renderOrdenes);});
+  $('agruparOrd').addEventListener('change',renderOrdenes);
+  $('btnExportarOrd').onclick=exportarOrdenes;
   $('imgModal').addEventListener('click',function(e){if(e.target===this)cerrarImagen();});
   // Usuarios
   $('btnAgregarUsuario').onclick=agregarUsuario;
@@ -117,6 +139,7 @@ function init(){
 function switchTab(tab){
   if(!puedeVer(tab))tab='Inventario';
   tabActual=tab;
+  if(tab==='Ordenes')cargarOrdenes(false);
   TABS.forEach(function(t){
     $('tab'+t).style.display=t===tab?'':'none';
     $('tabBtn'+t).classList.toggle('active',t===tab);
@@ -253,6 +276,7 @@ function renderAll(){
   renderCatalogo();
   renderEtiquetas();
   renderUsuarios();
+  renderOrdenes();
   aplicarPermisos();
   $('btnSeed').style.display=catalogo.length?'none':'';
 }
@@ -902,6 +926,129 @@ function previewZpl(){
     .then(function(b){var img=$('zplPreview');img.src=URL.createObjectURL(b);img.style.display='';showOk('Vista previa de '+d.content.codigo+'.');})
     .catch(function(e){showError('No se pudo obtener la vista previa (labelary.com): '+errText(e));})
     .then(function(){setBusy(false);});
+}
+
+// ================= Órdenes pendientes de llegada =================
+var poRows=null, poCargando=null, poFechaCarga=null;
+function primerCampo(row,candidatos){for(var i=0;i<candidatos.length;i++)if(row&&Object.prototype.hasOwnProperty.call(row,candidatos[i]))return candidatos[i];return null;}
+function sqlTxt(v){return "'"+String(v).replace(/'/g,"''")+"'";}
+// Lee todas las filas de una planta en páginas (una consulta por planta con "=").
+function leerPoPlanta(planta){
+  var out=[];
+  function pagina(n){
+    if(n>=PO_MAX_PAGES)return Promise.reject(new Error('Se alcanzó el máximo de páginas leyendo órdenes de '+planta+'.'));
+    var q='/data/v1/'+PO_DATASET+'?filter='+PO_F.planta+'='+sqlTxt(planta)+'&orderby='+PO_F.item+'&limit='+PO_PAGE+'&offset='+(n*PO_PAGE);
+    console.log('Órdenes pendientes:',q);
+    return domo.get(q).then(function(r){r=r||[];out=out.concat(r);return r.length===PO_PAGE?pagina(n+1):out;});
+  }
+  return pagina(0);
+}
+function cargarOrdenes(forzar){
+  if(!ES_ADMIN)return Promise.resolve();
+  if(poCargando)return poCargando;
+  if(poRows&&!forzar){renderOrdenes();return Promise.resolve();}
+  setBusy(true);$('ordInfo').textContent='Cargando órdenes del dataset...';
+  poCargando=Promise.all(PLANTAS.map(leerPoPlanta)).then(function(r){
+    poRows=[].concat.apply([],r);poFechaCarga=new Date();renderOrdenes();
+  }).catch(function(e){
+    showError('No se pudieron leer las órdenes del dataset ('+PO_DATASET+'): '+errText(e)+'. Verifica que el dataset esté asignado al brick y los nombres de columna.');
+    $('ordInfo').textContent='';
+  }).then(function(){poCargando=null;setBusy(false);});
+  return poCargando;
+}
+// Fecha 'YYYY-MM-DD...' -> días transcurridos desde esa fecha hasta hoy (mínimo 0), como DATEDIFF(CURDATE(), fecha).
+function diasPastDue(fecha){
+  var m=String(fecha||'').match(/^(\d{4})-(\d{2})-(\d{2})/);if(!m)return null;
+  var f=Date.UTC(+m[1],+m[2]-1,+m[3]),h=new Date(),hoy=Date.UTC(h.getFullYear(),h.getMonth(),h.getDate());
+  return Math.max(0,Math.round((hoy-f)/86400000));
+}
+function fmtFecha(fecha){var m=String(fecha||'').match(/^(\d{4})-(\d{2})-(\d{2})/);return m?m[3]+'/'+m[2]+'/'+m[1]:(fecha||'');}
+function numPo(v){var n=parseFloat(String(v===null||v===undefined?'':v).replace(/,/g,''));return isFinite(n)?n:0;}
+// Cruza el dataset con los materiales activos y calcula pendiente, monto y past due por línea.
+function lineasPendientes(){
+  if(!poRows)return [];
+  var mats={};
+  activos().forEach(function(d){var m=d.content;if(m.planta)mats[key(m.planta)+'|'+key(m.codigo)]=m;});
+  var ej=poRows[0]||{},fO=primerCampo(ej,PO_F_ORDEN),fL=primerCampo(ej,PO_F_LINEA),fT=primerCampo(ej,PO_F_TIPO),fP=primerCampo(ej,PO_F_PROV);
+  var out=[];
+  poRows.forEach(function(r){
+    var m=mats[key(r[PO_F.planta])+'|'+key(r[PO_F.item])];if(!m)return;
+    var ordenada=numPo(r[PO_F.ordenada]),recibida=numPo(r[PO_F.recibida]);
+    var pendiente=ordenada-recibida<0?0:ordenada-recibida;
+    if(pendiente<=0)return;
+    var costo=ordenada!==0?numPo(r[PO_F.monto])/ordenada:0;
+    out.push({m:m,planta:m.planta,codigo:m.codigo,orden:fO?r[fO]:'',linea:fL?r[fL]:'',tipo:fT?r[fT]:'',proveedor:(fP?r[fP]:'')||m.proveedor||'',
+      ordenada:ordenada,recibida:recibida,pendiente:pendiente,costo:costo,monto:costo*pendiente,
+      fecha:r[PO_F.fecha],pastDue:diasPastDue(r[PO_F.fecha])});
+  });
+  return out;
+}
+function nivelPd(d){return d===null?'':d<=0?'pd-0':d<=7?'pd-1':d<=30?'pd-2':'pd-3';}
+function ordFiltradas(){
+  var pl=$('filtroPlantaOrd').value,q=$('buscarOrd').value.toLowerCase(),v=$('filtroVencOrd').value;
+  return lineasPendientes().filter(function(x){
+    if(pl&&x.planta!==pl)return false;
+    if(v==='vencidas'&&!(x.pastDue>0))return false;
+    if(v==='atiempo'&&x.pastDue>0)return false;
+    if(q&&[x.codigo,x.m.descripcion,x.orden,x.proveedor].join(' ').toLowerCase().indexOf(q)<0)return false;
+    return true;
+  }).sort(function(a,b){return (b.pastDue||0)-(a.pastDue||0)||String(a.fecha).localeCompare(String(b.fecha))||String(a.codigo).localeCompare(String(b.codigo));});
+}
+// Resumen por material (planta + código).
+function agruparPorMaterial(lineas){
+  var g={},orden=[];
+  lineas.forEach(function(x){
+    var k=x.planta+'|'+x.codigo;
+    if(!g[k]){g[k]={m:x.m,planta:x.planta,codigo:x.codigo,lineas:0,ordenes:{},pendiente:0,monto:0,fechaMin:null,pastDue:0};orden.push(k);}
+    var a=g[k];a.lineas++;if(x.orden!=='')a.ordenes[x.orden]=true;a.pendiente+=x.pendiente;a.monto+=x.monto;
+    if(x.fecha&&(!a.fechaMin||String(x.fecha)<String(a.fechaMin)))a.fechaMin=x.fecha;
+    a.pastDue=Math.max(a.pastDue,x.pastDue||0);
+  });
+  return orden.map(function(k){return g[k];});
+}
+function renderOrdenes(){
+  var head=$('ordenesThead'),body=$('ordenesTbody');if(!head)return;
+  var agrupar=$('agruparOrd').checked;
+  var cols=agrupar?['Past due','Planta','Imagen','Código','Descripción','Órdenes','Líneas','Cant. pendiente','Stock actual','Monto pendiente','Primera llegada','Máx. días past due']
+                  :['Past due','Planta','Imagen','Código','Descripción','Orden','Línea','Proveedor','Ordenada','Recibida','Pendiente','Costo unitario','Monto pendiente','Fecha de llegada','Días past due'];
+  head.innerHTML='<tr>'+cols.map(function(c){return '<th>'+esc(c)+'</th>';}).join('')+'</tr>';
+  body.innerHTML='';
+  var todas=lineasPendientes(),lineas=ordFiltradas();
+  var venc=lineas.filter(function(x){return x.pastDue>0;});
+  $('kpiOrdMateriales').textContent=agruparPorMaterial(lineas).length;
+  $('kpiOrdLineas').textContent=lineas.length;
+  $('kpiOrdVencidas').textContent=venc.length;
+  $('kpiOrdMonto').textContent=fmtMoney(lineas.reduce(function(a,x){return a+x.monto;},0));
+  $('kpiOrdMontoVencido').textContent=fmtMoney(venc.reduce(function(a,x){return a+x.monto;},0));
+  var nV=todas.filter(function(x){return x.pastDue>0;}).length;
+  $('badgeOrdenes').style.display=nV?'':'none';$('badgeOrdenes').textContent=nV;
+  if(poRows)$('ordInfo').textContent=poRows.length.toLocaleString('es-MX')+' filas leídas del dataset; '+todas.length+' líneas pendientes de materiales activos. Actualizado: '+fmtDateTime(poFechaCarga)+'.';
+  if(!poRows){empty(body,cols.length,'Abre esta pestaña o presiona Refrescar para leer las órdenes del dataset.');return;}
+  if(!lineas.length){empty(body,cols.length,'No hay órdenes pendientes de llegada para los filtros seleccionados.');return;}
+  if(agrupar){
+    agruparPorMaterial(lineas).forEach(function(a){
+      var tr=document.createElement('tr');
+      addPill(tr,a.pastDue>0?'Past due':'A tiempo',nivelPd(a.pastDue));
+      add(tr,a.planta);addImg(tr,a.m,40);add(tr,a.codigo);add(tr,a.m.descripcion);
+      add(tr,Object.keys(a.ordenes).join(', '));addNum(tr,a.lineas);addNum(tr,a.pendiente);addNum(tr,infoDe(a.codigo).stock);
+      addMoney(tr,a.monto);add(tr,fmtFecha(a.fechaMin));addNum(tr,a.pastDue);
+      body.appendChild(tr);
+    });
+    return;
+  }
+  lineas.forEach(function(x){
+    var tr=document.createElement('tr');
+    addPill(tr,x.pastDue===null?'Sin fecha':x.pastDue>0?'Past due':'A tiempo',nivelPd(x.pastDue));
+    add(tr,x.planta);addImg(tr,x.m,40);add(tr,x.codigo);add(tr,x.m.descripcion);add(tr,x.orden);add(tr,x.linea);add(tr,x.proveedor);
+    addNum(tr,x.ordenada);addNum(tr,x.recibida);addNum(tr,x.pendiente);addMoney(tr,x.costo);addMoney(tr,x.monto);
+    add(tr,fmtFecha(x.fecha));addNum(tr,x.pastDue===null?'':x.pastDue);
+    body.appendChild(tr);
+  });
+}
+function exportarOrdenes(){
+  var rows=[['Planta','Código','Descripción','Orden','Línea','Tipo','Proveedor','Ordenada','Recibida','Pendiente','Costo unitario','Monto pendiente','Fecha de llegada','Días past due']];
+  ordFiltradas().forEach(function(x){rows.push([x.planta,x.codigo,x.m.descripcion,x.orden,x.linea,x.tipo,x.proveedor,x.ordenada,x.recibida,x.pendiente,Math.round(x.costo*10000)/10000,Math.round(x.monto*100)/100,fmtFecha(x.fecha),x.pastDue]);});
+  descargar('ordenes_pendientes_mro.csv',toCsv(rows),'text/csv');
 }
 
 // ================= Imágenes de producto =================

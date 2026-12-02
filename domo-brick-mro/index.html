@@ -14,6 +14,7 @@
       <button id="tabBtnMovimientos" class="tab-btn">Entradas / Salidas</button>
       <button id="tabBtnCatalogo" class="tab-btn">Catálogo</button>
       <button id="tabBtnEtiquetas" class="tab-btn">Etiquetas</button>
+      <button id="tabBtnOrdenes" class="tab-btn">Órdenes pendientes <span id="badgeOrdenes" class="tab-badge" style="display:none"></span></button>
       <button id="tabBtnUsuarios" class="tab-btn">Usuarios</button>
     </div>
     <div class="user-badge">
@@ -212,6 +213,27 @@
       <textarea id="zplOutput" rows="14" readonly placeholder="Aquí aparecerá el código ZPL generado"></textarea>
       <div class="zpl-preview"><img id="zplPreview" alt="Vista previa de la primera etiqueta" style="display:none"></div>
     </div>
+  </section>
+
+  <!-- ================= ÓRDENES PENDIENTES ================= -->
+  <section id="tabOrdenes" style="display:none">
+    <div class="kpi-cards">
+      <div class="kpi-card"><span class="kpi-count" id="kpiOrdMateriales">0</span><span class="kpi-label">Materiales con órdenes pendientes</span></div>
+      <div class="kpi-card"><span class="kpi-count" id="kpiOrdLineas">0</span><span class="kpi-label">Líneas de orden pendientes</span></div>
+      <div class="kpi-card kpi-rojo"><span class="kpi-count" id="kpiOrdVencidas">0</span><span class="kpi-label">Líneas con past due</span></div>
+      <div class="kpi-card kpi-verde"><span class="kpi-count kpi-money" id="kpiOrdMonto">$0</span><span class="kpi-label">Monto pendiente de llegar</span></div>
+      <div class="kpi-card kpi-naranja"><span class="kpi-count kpi-money" id="kpiOrdMontoVencido">$0</span><span class="kpi-label">Monto con past due</span></div>
+    </div>
+    <div class="section-header"><h3>Órdenes de compra pendientes de llegada</h3><div><button id="btnExportarOrd" class="secondary small">Exportar CSV</button><button id="btnRefrescarOrdenes" class="secondary small">Refrescar</button></div></div>
+    <div class="filters-row">
+      <div class="filter-group"><label>Planta</label><select id="filtroPlantaOrd" class="planta-filter"><option value="">Todas</option></select></div>
+      <div class="filter-group"><label>Buscar</label><input id="buscarOrd" type="text" placeholder="Código / descripción / orden / proveedor"></div>
+      <div class="filter-group"><label>Llegada</label><select id="filtroVencOrd"><option value="">Todas</option><option value="vencidas">Solo con past due</option><option value="atiempo">Solo a tiempo</option></select></div>
+      <label class="check"><input id="agruparOrd" type="checkbox"> Agrupar por material</label>
+    </div>
+    <span id="ordInfo" class="hint"></span>
+    <span class="hint">Fuente: dataset del brick (dataset0). Se cruza Planta = Planta del material y PO_ITEM_NUMBER = Código, solo materiales activos. Pendiente = ordenada − recibida (mínimo 0). Monto pendiente = (PO_AMOUNT_EXTENDED_PRICE ÷ cantidad ordenada) × pendiente. Past due = días desde PO_DATE_SCHEDULED_PICK hasta hoy (mínimo 0).</span>
+    <div class="table-wrapper"><table><thead id="ordenesThead"></thead><tbody id="ordenesTbody"></tbody></table></div>
   </section>
 
   <!-- ================= USUARIOS ================= -->
