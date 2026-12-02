@@ -1022,7 +1022,7 @@ function renderOrdenes(){
   $('kpiOrdMontoVencido').textContent=fmtMoney(venc.reduce(function(a,x){return a+x.monto;},0));
   var nV=todas.filter(function(x){return x.pastDue>0;}).length;
   $('badgeOrdenes').style.display=nV?'':'none';$('badgeOrdenes').textContent=nV;
-  if(poRows)$('ordInfo').textContent=poRows.length.toLocaleString('es-MX')+' filas leídas del dataset; '+todas.length+' líneas pendientes de materiales activos. Actualizado: '+fmtDateTime(poFechaCarga)+'.';
+  if(poRows)$('ordInfo').textContent=poRows.length.toLocaleString('es-MX')+' filas leídas del dataset; '+todas.length+' líneas pendientes de materiales activos. Actualizado: '+fmtDateTime(poFechaCarga);
   if(!poRows){empty(body,cols.length,'Abre esta pestaña o presiona Refrescar para leer las órdenes del dataset.');return;}
   if(!lineas.length){empty(body,cols.length,'No hay órdenes pendientes de llegada para los filtros seleccionados.');return;}
   if(agrupar){
