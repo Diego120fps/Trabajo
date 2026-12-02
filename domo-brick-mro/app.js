@@ -12,7 +12,8 @@ var PO_F={
   monto:'PO_AMOUNT_EXTENDED_PRICE',
   fecha:'PO_DATE_SCHEDULED_PICK',
   statusLast:'PO_STATUS_CODE_LAST',
-  statusNext:'PO_STATUS_CODE_NEXT'
+  statusNext:'PO_STATUS_CODE_NEXT',
+  proveedor:'ITEM_VENDOR_NUMBER'
 };
 // Columnas informativas: se usa la primera que exista en el dataset.
 var PO_F_ORDEN=['PO_NUMBER','PO_ORDER_NUMBER','PO_DOCUMENT_NUMBER','PO_DOC_NUMBER','ORDER_NUMBER','PO_NUM','DOCUMENT_NUMBER'];
@@ -978,11 +979,12 @@ function numPo(v){var n=parseFloat(String(v===null||v===undefined?'':v).replace(
 function lineasPendientes(){
   if(!poRows)return [];
   var mats={};
-  activos().forEach(function(d){var m=d.content;if(m.planta)mats[key(m.planta)+'|'+key(m.codigo)]=m;});
+  // Llave: Planta + Código (PO_ITEM_NUMBER) + Proveedor # (ITEM_VENDOR_NUMBER).
+  activos().forEach(function(d){var m=d.content;if(m.planta)mats[key(m.planta)+'|'+key(m.codigo)+'|'+codigoEstatus(m.proveedorNum)]=m;});
   var ej=poRows[0]||{},fO=primerCampo(ej,PO_F_ORDEN),fL=primerCampo(ej,PO_F_LINEA),fT=primerCampo(ej,PO_F_TIPO),fP=primerCampo(ej,PO_F_PROV);
   var out=[];
   poRows.filter(estatusPoValido).forEach(function(r){
-    var m=mats[key(r[PO_F.planta])+'|'+key(r[PO_F.item])];if(!m)return;
+    var m=mats[key(r[PO_F.planta])+'|'+key(r[PO_F.item])+'|'+codigoEstatus(r[PO_F.proveedor])];if(!m)return;
     var ordenada=numPo(r[PO_F.ordenada]),recibida=numPo(r[PO_F.recibida]);
     var pendiente=ordenada-recibida<0?0:ordenada-recibida;
     if(pendiente<=0)return;
