@@ -10,7 +10,9 @@ var PO_F={
   ordenada:'PO_UNITS_ORDER_TRANSACTION_QUANTITY',
   recibida:'PO_UNITS_RECEIVED',
   monto:'PO_AMOUNT_EXTENDED_PRICE',
-  fecha:'PO_DATE_SCHEDULED_PICK'
+  fecha:'PO_DATE_SCHEDULED_PICK',
+  statusLast:'PO_STATUS_CODE_LAST',
+  statusNext:'PO_STATUS_CODE_NEXT'
 };
 // Columnas informativas: se usa la primera que exista en el dataset.
 var PO_F_ORDEN=['PO_NUMBER','PO_ORDER_NUMBER','PO_DOCUMENT_NUMBER','PO_DOC_NUMBER','ORDER_NUMBER','PO_NUM','DOCUMENT_NUMBER'];
@@ -18,6 +20,10 @@ var PO_F_LINEA=['PO_LINE_NUMBER','PO_LINE','LINE_NUMBER'];
 var PO_F_TIPO=['PO_ORDER_TYPE','PO_DOCUMENT_TYPE','ORDER_TYPE'];
 var PO_F_PROV=['PO_SUPPLIER_NAME','SUPPLIER_NAME','PO_VENDOR_NAME','VENDOR_NAME','PO_SUPPLIER','SUPPLIER'];
 var PO_PAGE=5000, PO_MAX_PAGES=200;
+// Solo órdenes abiertas: PO_STATUS_CODE_LAST IN (230,280,400,405) AND PO_STATUS_CODE_NEXT NOT IN (999).
+// Se filtra en el brick porque el operador "in" de la Data API no es confiable.
+var PO_STATUS_LAST_OK=['230','280','400','405'];
+var PO_STATUS_NEXT_EXCLUIR=['999'];
 
 // ================= Configuración =================
 var CAT_COLLECTION='mro_catalogo';
@@ -956,6 +962,10 @@ function cargarOrdenes(forzar){
   }).then(function(){poCargando=null;setBusy(false);});
   return poCargando;
 }
+function codigoEstatus(v){var t=String(v===null||v===undefined?'':v).trim();return /^\d+(\.0+)?$/.test(t)?String(parseInt(t,10)):t;}
+function estatusPoValido(r){
+  return PO_STATUS_LAST_OK.indexOf(codigoEstatus(r[PO_F.statusLast]))>=0&&PO_STATUS_NEXT_EXCLUIR.indexOf(codigoEstatus(r[PO_F.statusNext]))<0;
+}
 // Fecha 'YYYY-MM-DD...' -> días transcurridos desde esa fecha hasta hoy (mínimo 0), como DATEDIFF(CURDATE(), fecha).
 function diasPastDue(fecha){
   var m=String(fecha||'').match(/^(\d{4})-(\d{2})-(\d{2})/);if(!m)return null;
@@ -971,7 +981,7 @@ function lineasPendientes(){
   activos().forEach(function(d){var m=d.content;if(m.planta)mats[key(m.planta)+'|'+key(m.codigo)]=m;});
   var ej=poRows[0]||{},fO=primerCampo(ej,PO_F_ORDEN),fL=primerCampo(ej,PO_F_LINEA),fT=primerCampo(ej,PO_F_TIPO),fP=primerCampo(ej,PO_F_PROV);
   var out=[];
-  poRows.forEach(function(r){
+  poRows.filter(estatusPoValido).forEach(function(r){
     var m=mats[key(r[PO_F.planta])+'|'+key(r[PO_F.item])];if(!m)return;
     var ordenada=numPo(r[PO_F.ordenada]),recibida=numPo(r[PO_F.recibida]);
     var pendiente=ordenada-recibida<0?0:ordenada-recibida;
@@ -1022,7 +1032,7 @@ function renderOrdenes(){
   $('kpiOrdMontoVencido').textContent=fmtMoney(venc.reduce(function(a,x){return a+x.monto;},0));
   var nV=todas.filter(function(x){return x.pastDue>0;}).length;
   $('badgeOrdenes').style.display=nV?'':'none';$('badgeOrdenes').textContent=nV;
-  if(poRows)$('ordInfo').textContent=poRows.length.toLocaleString('es-MX')+' filas leídas del dataset; '+todas.length+' líneas pendientes de materiales activos. Actualizado: '+fmtDateTime(poFechaCarga);
+  if(poRows)$('ordInfo').textContent=poRows.length.toLocaleString('es-MX')+' filas leídas del dataset, '+poRows.filter(estatusPoValido).length.toLocaleString('es-MX')+' con estatus abierto (last 230/280/400/405, next ≠ 999); '+todas.length+' líneas pendientes de materiales activos. Actualizado: '+fmtDateTime(poFechaCarga);
   if(!poRows){empty(body,cols.length,'Abre esta pestaña o presiona Refrescar para leer las órdenes del dataset.');return;}
   if(!lineas.length){empty(body,cols.length,'No hay órdenes pendientes de llegada para los filtros seleccionados.');return;}
   if(agrupar){

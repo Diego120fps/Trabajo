@@ -232,7 +232,7 @@
       <label class="check"><input id="agruparOrd" type="checkbox"> Agrupar por material</label>
     </div>
     <span id="ordInfo" class="hint"></span>
-    <span class="hint">Fuente: dataset del brick (dataset0). Se cruza Planta = Planta del material y PO_ITEM_NUMBER = Código, solo materiales activos. Pendiente = ordenada − recibida (mínimo 0). Monto pendiente = (PO_AMOUNT_EXTENDED_PRICE ÷ cantidad ordenada) × pendiente. Past due = días desde PO_DATE_SCHEDULED_PICK hasta hoy (mínimo 0).</span>
+    <span class="hint">Fuente: dataset del brick (dataset0). Solo órdenes con PO_STATUS_CODE_LAST en 230, 280, 400 o 405 y PO_STATUS_CODE_NEXT distinto de 999. Se cruza Planta = Planta del material y PO_ITEM_NUMBER = Código, solo materiales activos. Pendiente = ordenada − recibida (mínimo 0). Monto pendiente = (PO_AMOUNT_EXTENDED_PRICE ÷ cantidad ordenada) × pendiente. Past due = días desde PO_DATE_SCHEDULED_PICK hasta hoy (mínimo 0).</span>
     <div class="table-wrapper"><table><thead id="ordenesThead"></thead><tbody id="ordenesTbody"></tbody></table></div>
   </section>
 
