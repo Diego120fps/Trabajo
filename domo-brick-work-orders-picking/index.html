@@ -13,6 +13,7 @@
       <div class="tabs">
         <button id="tabBtnAlmacen" class="tab-btn active">Asignar / Release</button>
         <button id="tabBtnSemaforo" class="tab-btn">Semáforo</button>
+        <button id="tabBtnUsuarios" class="tab-btn" style="display:none;">Usuarios</button>
       </div>
       <div class="user-badge">
         <span id="userLabel">Identificando usuario...</span>
@@ -149,6 +150,54 @@
               <th>User Picking</th>
               <th>User Release</th>
               <th>Tiempo</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- ================= TAB: USUARIOS (solo Admin) ================= -->
+    <div id="tabUsuarios" style="display:none;">
+
+      <div class="section-header">
+        <h3>Usuarios</h3>
+      </div>
+      <span class="hint">
+        Rol "Almacén": puede Asignar/Release, no ve esta pestaña. Rol "Admin": además de Asignar/Release, ve y administra esta pestaña.
+        No hay búsqueda de usuarios de DOMO por nombre aquí: escribe el DOMO User ID y usa "Buscar nombre" para confirmar que corresponde a la persona correcta antes de agregarlo.
+      </span>
+
+      <div class="filters-row">
+        <div class="filter-group">
+          <label for="nuevoUserIdInput">DOMO User ID</label>
+          <input type="text" id="nuevoUserIdInput" placeholder="Ej: 123456789" autocomplete="off" />
+        </div>
+        <div class="filter-group">
+          <label for="nuevoRolInput">Rol</label>
+          <select id="nuevoRolInput">
+            <option value="almacen">Almacén</option>
+            <option value="admin">Admin</option>
+          </select>
+        </div>
+        <div class="filter-actions">
+          <button id="btnBuscarUsuario" class="secondary small">Buscar nombre</button>
+          <span id="nuevoUsuarioNombre" class="hint"></span>
+        </div>
+        <div class="filter-actions">
+          <button id="btnAgregarUsuario">Agregar usuario</button>
+        </div>
+      </div>
+
+      <div class="table-wrapper">
+        <table id="usuariosTable">
+          <thead>
+            <tr>
+              <th>Nombre</th>
+              <th>DOMO User ID</th>
+              <th>Rol</th>
+              <th>Activo</th>
+              <th>Acciones</th>
             </tr>
           </thead>
           <tbody></tbody>

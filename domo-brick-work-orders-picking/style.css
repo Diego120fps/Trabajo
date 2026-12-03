@@ -74,6 +74,11 @@ body {
   color: #1e8449;
 }
 
+.role-badge.role-admin {
+  background: #eaf2fd;
+  color: #1a5fb4;
+}
+
 .role-badge.role-solicitante {
   background: #eef2f7;
   color: #4d4d4d;

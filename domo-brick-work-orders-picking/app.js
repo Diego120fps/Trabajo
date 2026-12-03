@@ -69,11 +69,18 @@ var TRACKING_DOCS_URL = '/domo/datastores/v1/collections/' + TRACKING_COLLECTION
 // golpe revienta el navegador con ERR_INSUFFICIENT_RESOURCES.
 var TRACKING_BATCH_SIZE = 20;
 
-// Lista blanca de quién puede Asignar/Release, propia de este proyecto
-// (Calle2), dada de alta a mano por el administrador en AppDB -- no hay
-// autoregistro. El campo "activo" permite desactivar a alguien sin
-// borrarlo (igual que en domo-brick-mro): ausente/distinto de "NO" = activo.
-// OJO: esto es control de UI, NO una barrera de seguridad real.
+// Lista blanca de quién puede Asignar/Release y/o administrar usuarios,
+// propia de este proyecto (Calle2). El campo "rol" tiene dos valores:
+// "almacen" (puede Asignar/Release, no ve la pestaña Usuarios) y "admin"
+// (ve y administra la pestaña Usuarios, y además puede Asignar/Release --
+// admin incluye los permisos de almacén). Un documento sin "rol" (los que
+// ya existían antes de esta pestaña) se trata como "almacen" por
+// compatibilidad. El campo "activo" permite desactivar a alguien sin
+// borrarlo: ausente/distinto de "NO" = activo. El primer Admin se sigue
+// dando de alta a mano en el explorador de AppDB de DOMO (no hay
+// autoregistro): sin al menos un Admin ya cargado, nadie puede abrir la
+// pestaña Usuarios para dar de alta a los demás. OJO: esto es control de
+// UI, NO una barrera de seguridad real.
 var ALMACEN_COLLECTION = 'almacen_usuarios_calle2';
 var ALMACEN_DOCS_URL = '/domo/datastores/v1/collections/' + ALMACEN_COLLECTION + '/documents';
 
@@ -89,8 +96,17 @@ var AUTO_REFRESH_MS = 600000; // 10 minutos
 // ---------- DOM ----------
 var tabBtnAlmacen = document.getElementById('tabBtnAlmacen');
 var tabBtnSemaforo = document.getElementById('tabBtnSemaforo');
+var tabBtnUsuarios = document.getElementById('tabBtnUsuarios');
 var tabAlmacen = document.getElementById('tabAlmacen');
 var tabSemaforo = document.getElementById('tabSemaforo');
+var tabUsuarios = document.getElementById('tabUsuarios');
+
+var usuariosTbody = document.querySelector('#usuariosTable tbody');
+var nuevoUserIdInput = document.getElementById('nuevoUserIdInput');
+var nuevoRolInput = document.getElementById('nuevoRolInput');
+var btnBuscarUsuario = document.getElementById('btnBuscarUsuario');
+var nuevoUsuarioNombreEl = document.getElementById('nuevoUsuarioNombre');
+var btnAgregarUsuario = document.getElementById('btnAgregarUsuario');
 
 var userLabelEl = document.getElementById('userLabel');
 var roleBadgeEl = document.getElementById('roleBadge');
@@ -125,9 +141,14 @@ var filasComponentes = [];
 // refresco para TODOS los componentes distintos de filasComponentes (no
 // por renglón): { itemCode: cantidadDisponibleTotal | null }.
 var disponibilidadPorItem = {};
-var almacenUsuarios = []; // lista blanca de almacén: [{id, content: {userId, nombre, activo}}, ...]
+var almacenUsuarios = []; // lista blanca: [{id, content: {userId, nombre, rol, activo}}, ...]
 var CURRENT_USER = { id: null, label: 'Usuario desconocido' };
 var isAlmacen = false;
+var isAdmin = false;
+// Nombre encontrado al buscar el DOMO User ID del usuario que se va a
+// agregar en la pestaña Usuarios (se exige buscarlo antes de agregar, para
+// confirmar que el ID escrito corresponde a la persona correcta).
+var nombreEncontradoNuevoUsuario = null;
 
 // Fila (identificada por key = woNumber+componentItem) donde se está
 // capturando el usuario de Asignar o de Release ahora mismo.
@@ -140,6 +161,7 @@ init();
 function init() {
   tabBtnAlmacen.addEventListener('click', function () { switchTab('almacen'); });
   tabBtnSemaforo.addEventListener('click', function () { switchTab('semaforo'); });
+  tabBtnUsuarios.addEventListener('click', function () { switchTab('usuarios'); });
 
   btnRefrescar.addEventListener('click', cargarTodo);
   btnExportarWO.addEventListener('click', exportarWorkOrders);
@@ -149,6 +171,9 @@ function init() {
 
   buscarSemaforoInput.addEventListener('input', renderSemaforoTable);
   mostrarCompletadasSemaforoInput.addEventListener('change', renderSemaforoTable);
+
+  btnBuscarUsuario.addEventListener('click', buscarUsuarioNuevo);
+  btnAgregarUsuario.addEventListener('click', agregarUsuario);
 
   ensureCollections()
     .then(cargarUsuarioActual)
@@ -165,11 +190,21 @@ function init() {
 }
 
 function switchTab(tab) {
+  // Control de UI, no de seguridad real: aun así, nunca se muestra la
+  // pestaña Usuarios a quien no es Admin, ni siquiera si alguien forzara
+  // el botón a mano (quedó oculto por renderRoleUI(), pero por si acaso).
+  if (tab === 'usuarios' && !isAdmin) {
+    showStatus('Solo un Admin puede ver la pestaña de Usuarios.');
+    return;
+  }
   tabAlmacen.style.display = tab === 'almacen' ? '' : 'none';
   tabSemaforo.style.display = tab === 'semaforo' ? '' : 'none';
+  tabUsuarios.style.display = tab === 'usuarios' ? '' : 'none';
   tabBtnAlmacen.classList.toggle('active', tab === 'almacen');
   tabBtnSemaforo.classList.toggle('active', tab === 'semaforo');
+  tabBtnUsuarios.classList.toggle('active', tab === 'usuarios');
   if (tab === 'semaforo') renderSemaforoTable();
+  if (tab === 'usuarios') renderUsuariosTable();
 }
 
 // ---------- Colecciones AppDB ----------
@@ -200,6 +235,7 @@ function ensureCollections() {
           columns: [
             { name: 'userId', type: 'STRING' },
             { name: 'nombre', type: 'STRING' },
+            { name: 'rol', type: 'STRING' },
             { name: 'activo', type: 'STRING' }
           ]
         }
@@ -219,6 +255,7 @@ function cargarUsuarioActual() {
   if (!domoUserId) {
     CURRENT_USER = { id: null, label: 'Usuario desconocido' };
     isAlmacen = false;
+    isAdmin = false;
     showStatus('No se encontró domo.env.userId: no se pudo identificar tu usuario de DOMO en este brick.');
     return Promise.resolve();
   }
@@ -230,44 +267,76 @@ function cargarUsuarioActual() {
     .catch(function (err) {
       CURRENT_USER = { id: null, label: 'Usuario desconocido' };
       isAlmacen = false;
+      isAdmin = false;
       showStatus('No se pudo obtener el usuario de DOMO: ' + describeError(err));
     });
 }
 
+// "rol" ausente (documentos de antes de la pestaña Usuarios) se trata como
+// "almacen" por compatibilidad.
+function rolDe(doc) {
+  var c = doc && doc.content ? doc.content : {};
+  return c.rol === 'admin' ? 'admin' : 'almacen';
+}
+
+function activoDe(doc) {
+  var c = doc && doc.content ? doc.content : {};
+  return String(c.activo === undefined || c.activo === null ? 'SI' : c.activo).toUpperCase() !== 'NO';
+}
+
 // Solo matchea por userId (id numérico real de DOMO) -- no hay fallback por
-// nombre ni autoregistro. "activo" ausente o distinto de "NO" = activo.
+// nombre ni autoregistro. Admin incluye los permisos de Almacén (puede
+// Asignar/Release) además de administrar la pestaña Usuarios.
 function cargarAlmacenUsuarios() {
   if (!CURRENT_USER.id) {
     almacenUsuarios = [];
     isAlmacen = false;
+    isAdmin = false;
     return Promise.resolve();
   }
   return domo
     .get(ALMACEN_DOCS_URL + '?limit=1000')
     .then(function (docs) {
       almacenUsuarios = docs || [];
-      isAlmacen = almacenUsuarios.some(function (doc) {
+      var miDoc = almacenUsuarios.filter(function (doc) {
         var c = doc && doc.content ? doc.content : {};
-        var activo = String(c.activo === undefined || c.activo === null ? 'SI' : c.activo).toUpperCase();
-        return String(c.userId || '') === String(CURRENT_USER.id) && activo !== 'NO';
-      });
+        return String(c.userId || '') === String(CURRENT_USER.id) && activoDe(doc);
+      })[0];
+      isAlmacen = !!miDoc;
+      isAdmin = !!miDoc && rolDe(miDoc) === 'admin';
     })
     .catch(function (err) {
       console.error('Error consultando usuarios de Almacén:', err);
       almacenUsuarios = [];
       isAlmacen = false;
+      isAdmin = false;
     });
 }
 
 // Control de UI (no es seguridad real): bloquea Asignar/Release/Editar si
-// no se pudo identificar al usuario o no está en la lista blanca activa.
+// no se pudo identificar al usuario o no está en la lista blanca activa
+// (como Almacén o como Admin, ambos pueden Asignar/Release).
 function requireAlmacen() {
   if (!CURRENT_USER.id) {
     showStatus('No se pudo identificar tu usuario de DOMO. No puedes realizar esta acción.');
     return false;
   }
   if (!isAlmacen) {
-    showStatus('Tu usuario no está registrado como Almacén activo. Solo tienes permiso de consulta.');
+    showStatus('Tu usuario no está registrado como Almacén/Admin activo. Solo tienes permiso de consulta.');
+    return false;
+  }
+  return true;
+}
+
+// Control de UI (no es seguridad real): bloquea las acciones de la
+// pestaña Usuarios si no se pudo identificar al usuario o no es Admin.
+function requireAdmin() {
+  if (!CURRENT_USER.id) {
+    showStatus('No se pudo identificar tu usuario de DOMO.');
+    return false;
+  }
+  if (!isAdmin) {
+    showStatus('Solo un Admin puede administrar usuarios.');
     return false;
   }
   return true;
@@ -275,9 +344,227 @@ function requireAlmacen() {
 
 function renderRoleUI() {
   userLabelEl.textContent = CURRENT_USER.label;
-  roleBadgeEl.textContent = isAlmacen ? 'Almacén' : 'Sin rol';
-  roleBadgeEl.className = 'role-badge ' + (isAlmacen ? 'role-almacen' : 'role-solicitante');
+  var etiqueta = isAdmin ? 'Admin' : (isAlmacen ? 'Almacén' : 'Sin rol');
+  roleBadgeEl.textContent = etiqueta;
+  roleBadgeEl.className = 'role-badge ' + (isAdmin ? 'role-admin' : (isAlmacen ? 'role-almacen' : 'role-solicitante'));
+
+  tabBtnUsuarios.style.display = isAdmin ? '' : 'none';
+  // Si estaba viendo Usuarios y dejó de ser Admin (p.ej. otro Admin le
+  // quitó el rol), no se queda viendo una pestaña a la que ya no tiene
+  // acceso.
+  if (!isAdmin && tabUsuarios.style.display !== 'none') {
+    switchTab('almacen');
+  }
+
   renderTable();
+}
+
+// ---------- USUARIOS (solo Admin) ----------
+// No hay forma de buscar usuarios de DOMO por nombre desde aquí: el Admin
+// escribe el DOMO User ID (numérico) y "Buscar nombre" lo resuelve contra
+// /domo/users/v1/<id> para confirmar que corresponde a la persona correcta
+// antes de agregarlo -- igual que cargarUsuarioActual() hace con el propio
+// usuario de la sesión.
+function buscarUsuarioNuevo() {
+  var id = nuevoUserIdInput.value.trim();
+  nombreEncontradoNuevoUsuario = null;
+  if (!id) {
+    nuevoUsuarioNombreEl.textContent = '';
+    showStatus('Escribe el DOMO User ID a buscar.');
+    return;
+  }
+  nuevoUsuarioNombreEl.textContent = 'Buscando...';
+  domo
+    .get('/domo/users/v1/' + encodeURIComponent(id) + '?includeDetails=true')
+    .then(function (user) {
+      nombreEncontradoNuevoUsuario = user.displayName || user.name || 'Usuario sin nombre';
+      nuevoUsuarioNombreEl.textContent = 'Encontrado: ' + nombreEncontradoNuevoUsuario;
+    })
+    .catch(function (err) {
+      nombreEncontradoNuevoUsuario = null;
+      nuevoUsuarioNombreEl.textContent = 'No se encontró ese usuario: ' + describeError(err);
+    });
+}
+
+function agregarUsuario() {
+  if (!requireAdmin()) return;
+  var id = nuevoUserIdInput.value.trim();
+  if (!id) {
+    showStatus('Escribe el DOMO User ID.');
+    return;
+  }
+  if (!nombreEncontradoNuevoUsuario) {
+    showStatus('Busca el nombre primero (botón "Buscar nombre") para confirmar que el ID es correcto.');
+    return;
+  }
+  var yaExiste = almacenUsuarios.some(function (doc) {
+    return String(doc.content.userId || '') === String(id);
+  });
+  if (yaExiste) {
+    showStatus('Ese usuario ya está en la lista.');
+    return;
+  }
+
+  var rol = nuevoRolInput.value === 'admin' ? 'admin' : 'almacen';
+  setLoading(true);
+  showStatus('');
+  domo
+    .post(ALMACEN_DOCS_URL, {
+      content: { userId: String(id), nombre: nombreEncontradoNuevoUsuario, rol: rol, activo: 'SI' }
+    })
+    .then(function () {
+      nuevoUserIdInput.value = '';
+      nombreEncontradoNuevoUsuario = null;
+      nuevoUsuarioNombreEl.textContent = '';
+      return cargarAlmacenUsuarios();
+    })
+    .then(function () {
+      renderRoleUI();
+      renderUsuariosTable();
+    })
+    .catch(function (err) {
+      showStatus('No se pudo agregar el usuario: ' + describeError(err));
+    })
+    .then(function () {
+      setLoading(false);
+    });
+}
+
+function guardarUsuario(doc, rol, activo) {
+  if (!requireAdmin()) return;
+
+  // Nunca permite que el único Admin activo se quite el rol o se
+  // desactive desde aquí: nadie más podría volver a dar acceso a nadie.
+  var esUnoMismo = String(doc.content.userId) === String(CURRENT_USER.id);
+  if (esUnoMismo && (rol !== 'admin' || activo !== 'SI')) {
+    var hayOtroAdminActivo = almacenUsuarios.some(function (otro) {
+      if (String(otro.content.userId) === String(CURRENT_USER.id)) return false;
+      return rolDe(otro) === 'admin' && activoDe(otro);
+    });
+    if (!hayOtroAdminActivo) {
+      showStatus('No puedes quitarte el rol de Admin ni desactivarte: eres el único Admin activo.');
+      renderUsuariosTable();
+      return;
+    }
+  }
+
+  setLoading(true);
+  showStatus('');
+  domo
+    .put(ALMACEN_DOCS_URL + '/' + doc.id, { content: Object.assign({}, doc.content, { rol: rol, activo: activo }) })
+    .then(function () {
+      return cargarAlmacenUsuarios();
+    })
+    .then(function () {
+      renderRoleUI();
+      renderUsuariosTable();
+    })
+    .catch(function (err) {
+      showStatus('No se pudo guardar el usuario: ' + describeError(err));
+    })
+    .then(function () {
+      setLoading(false);
+    });
+}
+
+function eliminarUsuario(doc) {
+  if (!requireAdmin()) return;
+  if (String(doc.content.userId) === String(CURRENT_USER.id)) {
+    showStatus('No puedes eliminarte a ti mismo de la lista.');
+    return;
+  }
+  if (!window.confirm('¿Eliminar a ' + (doc.content.nombre || doc.content.userId) + ' de la lista de usuarios?')) {
+    return;
+  }
+
+  setLoading(true);
+  showStatus('');
+  domo
+    .delete(ALMACEN_DOCS_URL + '/' + doc.id)
+    .then(function () {
+      return cargarAlmacenUsuarios();
+    })
+    .then(function () {
+      renderRoleUI();
+      renderUsuariosTable();
+    })
+    .catch(function (err) {
+      showStatus('No se pudo eliminar el usuario: ' + describeError(err));
+    })
+    .then(function () {
+      setLoading(false);
+    });
+}
+
+function renderUsuariosTable() {
+  usuariosTbody.innerHTML = '';
+
+  if (almacenUsuarios.length === 0) {
+    var emptyTr = document.createElement('tr');
+    var emptyTd = document.createElement('td');
+    emptyTd.colSpan = 5;
+    emptyTd.className = 'empty-cell';
+    emptyTd.textContent = 'Sin usuarios registrados.';
+    emptyTr.appendChild(emptyTd);
+    usuariosTbody.appendChild(emptyTr);
+    return;
+  }
+
+  almacenUsuarios.forEach(function (doc) {
+    usuariosTbody.appendChild(buildUsuarioRow(doc));
+  });
+}
+
+function buildUsuarioRow(doc) {
+  var tr = document.createElement('tr');
+
+  tr.appendChild(cell(doc.content.nombre));
+  tr.appendChild(cell(doc.content.userId));
+
+  var rolTd = document.createElement('td');
+  var rolSelect = document.createElement('select');
+  [['almacen', 'Almacén'], ['admin', 'Admin']].forEach(function (par) {
+    var opt = document.createElement('option');
+    opt.value = par[0];
+    opt.textContent = par[1];
+    if (rolDe(doc) === par[0]) opt.selected = true;
+    rolSelect.appendChild(opt);
+  });
+  rolTd.appendChild(rolSelect);
+  tr.appendChild(rolTd);
+
+  var activoTd = document.createElement('td');
+  var activoSelect = document.createElement('select');
+  [['SI', 'Activo'], ['NO', 'Inactivo']].forEach(function (par) {
+    var opt = document.createElement('option');
+    opt.value = par[0];
+    opt.textContent = par[1];
+    if ((activoDe(doc) ? 'SI' : 'NO') === par[0]) opt.selected = true;
+    activoSelect.appendChild(opt);
+  });
+  activoTd.appendChild(activoSelect);
+  tr.appendChild(activoTd);
+
+  var accionesTd = document.createElement('td');
+  var btnGuardar = document.createElement('button');
+  btnGuardar.className = 'small';
+  btnGuardar.textContent = 'Guardar';
+  btnGuardar.addEventListener('click', function () {
+    guardarUsuario(doc, rolSelect.value, activoSelect.value);
+  });
+  accionesTd.appendChild(btnGuardar);
+
+  var btnEliminar = document.createElement('button');
+  btnEliminar.className = 'secondary small';
+  btnEliminar.textContent = 'Eliminar';
+  btnEliminar.addEventListener('click', function () {
+    eliminarUsuario(doc);
+  });
+  accionesTd.appendChild(btnEliminar);
+
+  tr.appendChild(accionesTd);
+
+  return tr;
 }
 
 // ---------- Prioridad (según WO_NEXT_STATUS_WO) ----------
