@@ -102,10 +102,10 @@ var tabSemaforo = document.getElementById('tabSemaforo');
 var tabUsuarios = document.getElementById('tabUsuarios');
 
 var usuariosTbody = document.querySelector('#usuariosTable tbody');
+var domoUsersListEl = document.getElementById('domoUsersList');
 var nuevoUserIdInput = document.getElementById('nuevoUserIdInput');
+var nuevoNombreInput = document.getElementById('nuevoNombreInput');
 var nuevoRolInput = document.getElementById('nuevoRolInput');
-var btnBuscarUsuario = document.getElementById('btnBuscarUsuario');
-var nuevoUsuarioNombreEl = document.getElementById('nuevoUsuarioNombre');
 var btnAgregarUsuario = document.getElementById('btnAgregarUsuario');
 
 var userLabelEl = document.getElementById('userLabel');
@@ -145,10 +145,9 @@ var almacenUsuarios = []; // lista blanca: [{id, content: {userId, nombre, rol, 
 var CURRENT_USER = { id: null, label: 'Usuario desconocido' };
 var isAlmacen = false;
 var isAdmin = false;
-// Nombre encontrado al buscar el DOMO User ID del usuario que se va a
-// agregar en la pestaña Usuarios (se exige buscarlo antes de agregar, para
-// confirmar que el ID escrito corresponde a la persona correcta).
-var nombreEncontradoNuevoUsuario = null;
+// Usuarios de DOMO precargados para el autocompletado de la pestaña
+// Usuarios (ver cargarDomoUsers): [{id, nombre}, ...].
+var domoUsers = [];
 
 // Fila (identificada por key = woNumber+componentItem) donde se está
 // capturando el usuario de Asignar o de Release ahora mismo.
@@ -172,12 +171,18 @@ function init() {
   buscarSemaforoInput.addEventListener('input', renderSemaforoTable);
   mostrarCompletadasSemaforoInput.addEventListener('change', renderSemaforoTable);
 
-  btnBuscarUsuario.addEventListener('click', buscarUsuarioNuevo);
+  nuevoUserIdInput.addEventListener('input', function () {
+    var u = domoUserDesdeInput(this.value);
+    if (u) nuevoNombreInput.value = u.nombre;
+  });
   btnAgregarUsuario.addEventListener('click', agregarUsuario);
 
   ensureCollections()
     .then(cargarUsuarioActual)
-    .then(cargarAlmacenUsuarios)
+    .then(function () {
+      cargarDomoUsers(); // no bloquea: solo alimenta el autocompletado de la pestaña Usuarios
+      return cargarAlmacenUsuarios();
+    })
     .then(function () {
       renderRoleUI();
       return cargarTodo();
@@ -360,41 +365,60 @@ function renderRoleUI() {
 }
 
 // ---------- USUARIOS (solo Admin) ----------
-// No hay forma de buscar usuarios de DOMO por nombre desde aquí: el Admin
-// escribe el DOMO User ID (numérico) y "Buscar nombre" lo resuelve contra
-// /domo/users/v1/<id> para confirmar que corresponde a la persona correcta
-// antes de agregarlo -- igual que cargarUsuarioActual() hace con el propio
-// usuario de la sesión.
-function buscarUsuarioNuevo() {
-  var id = nuevoUserIdInput.value.trim();
-  nombreEncontradoNuevoUsuario = null;
-  if (!id) {
-    nuevoUsuarioNombreEl.textContent = '';
-    showStatus('Escribe el DOMO User ID a buscar.');
-    return;
-  }
-  nuevoUsuarioNombreEl.textContent = 'Buscando...';
-  domo
-    .get('/domo/users/v1/' + encodeURIComponent(id) + '?includeDetails=true')
-    .then(function (user) {
-      nombreEncontradoNuevoUsuario = user.displayName || user.name || 'Usuario sin nombre';
-      nuevoUsuarioNombreEl.textContent = 'Encontrado: ' + nombreEncontradoNuevoUsuario;
+// Precarga de usuarios de DOMO para buscar por nombre al dar de alta, igual
+// que domo-brick-mro: una sola consulta a /domo/users/v1 (sin id, lista
+// general) con includeDetails=true, en vez de pedir el ID y buscarlo uno
+// por uno contra /domo/users/v1/<id>. Si por lo que sea esta consulta
+// fallara o no trajera a alguien, sigue aceptándose escribir el ID
+// numérico directo (domoUserDesdeInput cae a eso si no hay match).
+function cargarDomoUsers() {
+  return domo
+    .get('/domo/users/v1?includeDetails=true&limit=500')
+    .then(function (r) {
+      domoUsers = (r || [])
+        .map(function (u) { return { id: String(u.id), nombre: u.displayName || u.name || '' }; })
+        .filter(function (u) { return u.id && u.nombre; });
+      domoUsersListEl.innerHTML = '';
+      domoUsers
+        .sort(function (a, b) { return a.nombre < b.nombre ? -1 : 1; })
+        .forEach(function (u) {
+          var opt = document.createElement('option');
+          opt.value = u.nombre + ' — ' + u.id;
+          domoUsersListEl.appendChild(opt);
+        });
     })
     .catch(function (err) {
-      nombreEncontradoNuevoUsuario = null;
-      nuevoUsuarioNombreEl.textContent = 'No se encontró ese usuario: ' + describeError(err);
+      console.error('No se pudo precargar la lista de usuarios de DOMO:', err);
+      domoUsers = [];
     });
+}
+
+// El input de búsqueda guarda "Nombre — id" (lo que deja el datalist) o,
+// si no se encontró en la lista, se acepta tal cual como ID numérico.
+function domoUserDesdeInput(valor) {
+  valor = String(valor || '').trim();
+  if (!valor) return null;
+  var partes = valor.split(' — ');
+  var id = (partes.length > 1 ? partes[partes.length - 1] : valor).trim();
+  for (var i = 0; i < domoUsers.length; i++) {
+    if (domoUsers[i].id === id) return domoUsers[i];
+  }
+  return null;
 }
 
 function agregarUsuario() {
   if (!requireAdmin()) return;
-  var id = nuevoUserIdInput.value.trim();
-  if (!id) {
-    showStatus('Escribe el DOMO User ID.');
+  var valor = nuevoUserIdInput.value.trim();
+  var encontrado = domoUserDesdeInput(valor);
+  var id = encontrado ? encontrado.id : (valor.split(' — ').pop() || '').trim();
+  var nombre = nuevoNombreInput.value.trim() || (encontrado ? encontrado.nombre : '');
+
+  if (!/^\d+$/.test(id)) {
+    showStatus('Busca y selecciona un usuario de la lista, o escribe su ID numérico de DOMO.');
     return;
   }
-  if (!nombreEncontradoNuevoUsuario) {
-    showStatus('Busca el nombre primero (botón "Buscar nombre") para confirmar que el ID es correcto.');
+  if (!nombre) {
+    showStatus('Captura el nombre del usuario.');
     return;
   }
   var yaExiste = almacenUsuarios.some(function (doc) {
@@ -410,12 +434,11 @@ function agregarUsuario() {
   showStatus('');
   domo
     .post(ALMACEN_DOCS_URL, {
-      content: { userId: String(id), nombre: nombreEncontradoNuevoUsuario, rol: rol, activo: 'SI' }
+      content: { userId: String(id), nombre: nombre, rol: rol, activo: 'SI' }
     })
     .then(function () {
       nuevoUserIdInput.value = '';
-      nombreEncontradoNuevoUsuario = null;
-      nuevoUsuarioNombreEl.textContent = '';
+      nuevoNombreInput.value = '';
       return cargarAlmacenUsuarios();
     })
     .then(function () {
