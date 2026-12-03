@@ -371,11 +371,50 @@ function renderRoleUI() {
 // por uno contra /domo/users/v1/<id>. Si por lo que sea esta consulta
 // fallara o no trajera a alguien, sigue aceptándose escribir el ID
 // numérico directo (domoUserDesdeInput cae a eso si no hay match).
+// Paginado igual que fetchTracking(): /domo/users/v1 con un solo
+// &limit=500 se topaba ahí si la organización tiene más usuarios que eso
+// (por eso "buscar y no aparece"). Se va acumulando por offset hasta
+// agotar las páginas, con los mismos seguros (para si offset no se
+// respetara y se repitiera la misma página, no entra en loop infinito).
 function cargarDomoUsers() {
-  return domo
-    .get('/domo/users/v1?includeDetails=true&limit=500')
-    .then(function (r) {
-      domoUsers = (r || [])
+  var PAGE_SIZE = 500;
+  var MAX_PAGES = 50; // tope de seguridad: 50 x 500 = 25,000 usuarios como mucho
+  var todos = [];
+  var idsVistos = {};
+
+  function leerPagina(offset, paginaNumero) {
+    if (paginaNumero > MAX_PAGES) {
+      console.warn('cargarDomoUsers(): se alcanzó MAX_PAGES (' + MAX_PAGES + '), se corta la paginación.');
+      return Promise.resolve(todos);
+    }
+    return domo
+      .get('/domo/users/v1?includeDetails=true&limit=' + PAGE_SIZE + '&offset=' + offset)
+      .then(function (pagina) {
+        if (!Array.isArray(pagina)) {
+          console.warn('cargarDomoUsers(): respuesta inesperada, se corta la paginación.', pagina);
+          return todos;
+        }
+        var nuevos = [];
+        pagina.forEach(function (u) {
+          var id = u && u.id !== undefined && u.id !== null ? String(u.id) : null;
+          if (id && !idsVistos[id]) {
+            nuevos.push(u);
+            idsVistos[id] = true;
+          }
+        });
+        todos = todos.concat(nuevos);
+        if (pagina.length < PAGE_SIZE) return todos; // última página
+        if (nuevos.length === 0) {
+          console.warn('cargarDomoUsers(): la página no trajo usuarios nuevos, se corta la paginación.');
+          return todos;
+        }
+        return leerPagina(offset + pagina.length, paginaNumero + 1);
+      });
+  }
+
+  return leerPagina(0, 1)
+    .then(function (usuarios) {
+      domoUsers = usuarios
         .map(function (u) { return { id: String(u.id), nombre: u.displayName || u.name || '' }; })
         .filter(function (u) { return u.id && u.nombre; });
       domoUsersListEl.innerHTML = '';
@@ -386,6 +425,7 @@ function cargarDomoUsers() {
           opt.value = u.nombre + ' — ' + u.id;
           domoUsersListEl.appendChild(opt);
         });
+      console.log('cargarDomoUsers(): ' + domoUsers.length + ' usuario(s) de DOMO cargados para el autocompletado.');
     })
     .catch(function (err) {
       console.error('No se pudo precargar la lista de usuarios de DOMO:', err);
