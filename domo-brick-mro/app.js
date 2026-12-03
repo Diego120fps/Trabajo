@@ -1214,12 +1214,33 @@ function requireAdmin(){
   return false;
 }
 // Lista de usuarios de DOMO para el autocompletado (si la API no está disponible, se captura el ID a mano).
+// La API regresa los usuarios por páginas (tiene un tope por llamada), así que se leen todas con offset.
+var USR_PAGE=100, USR_MAX_PAGES=200;
 function cargarDomoUsers(){
-  return domo.get('/domo/users/v1?includeDetails=true&limit=500').then(function(r){
-    domoUsers=(r||[]).map(function(u){return {id:String(u.id),nombre:u.displayName||u.name||''};}).filter(function(u){return u.id&&u.nombre;});
+  var todos=[],vistos={};
+  function pagina(n,offset){
+    return domo.get('/domo/users/v1?includeDetails=true&limit='+USR_PAGE+'&offset='+offset).then(function(r){
+      r=Array.isArray(r)?r:((r&&(r.users||r.data))||[]);
+      var nuevos=0;
+      r.forEach(function(u){var id=String(u&&u.id||'');if(!id||vistos[id])return;vistos[id]=1;nuevos++;todos.push({id:id,nombre:u.displayName||u.name||''});});
+      // Se avanza con lo que realmente regresó la API, por si su tope es menor a USR_PAGE.
+      if(r.length&&nuevos&&n+1<USR_MAX_PAGES)return pagina(n+1,offset+r.length);
+    });
+  }
+  return pagina(0,0).catch(function(){}).then(function(){
+    domoUsers=todos.filter(function(u){return u.id&&u.nombre;});
     var dl=$('domoUsersList');dl.innerHTML='';
-    domoUsers.sort(function(a,b){return a.nombre<b.nombre?-1:1;}).forEach(function(u){var o=document.createElement('option');o.value=u.nombre+' — '+u.id;dl.appendChild(o);});
-  }).catch(function(){domoUsers=[];});
+    domoUsers.sort(function(a,b){return a.nombre.toLowerCase()<b.nombre.toLowerCase()?-1:1;}).forEach(function(u){var o=document.createElement('option');o.value=u.nombre+' — '+u.id;dl.appendChild(o);});
+    var h=$('usrDomoInfo');if(h)h.textContent=domoUsers.length?domoUsers.length+' usuarios de DOMO cargados. Si alguien no aparece, escribe su ID de DOMO y se buscará su nombre.':'No se pudo leer la lista de usuarios de DOMO; escribe el ID de DOMO del usuario.';
+  });
+}
+// Busca un usuario por ID directamente en DOMO (para los que no vinieron en la lista).
+function buscarDomoUser(id){
+  return domo.get('/domo/users/v1/'+encodeURIComponent(id)+'?includeDetails=true').then(function(u){
+    var nombre=u&&(u.displayName||u.name||(u.detail&&u.detail.displayName))||'';
+    if(!nombre)return null;
+    var x={id:String(id),nombre:nombre};domoUsers.push(x);return x;
+  }).catch(function(){return null;});
 }
 function domoUserDesdeInput(v){
   v=String(v||'').trim();if(!v)return null;
@@ -1233,7 +1254,16 @@ function agregarUsuario(){
   var v=$('usrDomoInput').value.trim(),u=domoUserDesdeInput(v);
   var id=u?u.id:(v.split(' — ').pop()||'').trim(),nombre=$('usrNombreInput').value.trim()||(u?u.nombre:'');
   if(!/^\d+$/.test(id)){showError('Selecciona un usuario de la lista o escribe su ID numérico de DOMO.');return;}
-  if(!nombre){showError('Captura el nombre del usuario.');return;}
+  if(!nombre){
+    // No estaba en la lista: se consulta su nombre en DOMO por ID.
+    setBusy(true);
+    buscarDomoUser(id).then(function(x){
+      setBusy(false);
+      if(!x){showError('No encontré el usuario '+id+' en DOMO. Verifica el ID o captura el nombre a mano.');return;}
+      $('usrNombreInput').value=x.nombre;agregarUsuario();
+    });
+    return;
+  }
   var ex=usrDoc(id),ahora=new Date().toISOString(),audit={fechaModificacion:ahora,usuarioModificacion:CURRENT_USER.label,usuarioModificacionId:CURRENT_USER.id},p;
   if(ex&&ex.content.activo!=='NO'){showError(nombre+' ya está registrado.');return;}
   setBusy(true);clearStatus();
