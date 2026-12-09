@@ -179,17 +179,16 @@
 
   <!-- ================= ETIQUETAS ================= -->
   <section id="tabEtiquetas" style="display:none">
-    <div class="section-header"><h3>Etiquetas ZPL para impresoras Zebra</h3></div>
+    <div class="section-header"><h3>Etiquetas (PDF para impresoras Zebra)</h3></div>
     <div class="filters-row">
       <div class="filter-group"><label for="etqTamano">Tamaño de etiqueta</label><select id="etqTamano"><option value="4x2">4 x 2 in</option><option value="4x1">4 x 1 in</option><option value="2x1">2 x 1 in</option><option value="4x0.75">4 x 0.75 in</option></select></div>
-      <div class="filter-group"><label for="etqDpi">Resolución de la impresora</label><select id="etqDpi"><option value="203">203 dpi (8 dpmm)</option><option value="300">300 dpi (12 dpmm)</option></select></div>
+      <div class="filter-group"><label for="etqDpi">Resolución de la impresora</label><select id="etqDpi"><option value="203">203 dpi</option><option value="300">300 dpi</option></select></div>
       <div class="filter-group"><label for="etqCodigo">Tipo de código</label><select id="etqCodigo"><option value="128">Código de barras (Code 128)</option><option value="qr">Código QR</option></select></div>
       <div class="filter-group"><label>Incluir</label>
         <div class="inline-checks">
           <label class="check"><input id="etqDesc" type="checkbox" checked> Descripción</label>
           <label class="check"><input id="etqCat" type="checkbox" checked> Categoría</label>
           <label class="check"><input id="etqUbic" type="checkbox" checked> Ubicación</label>
-          <label class="check"><input id="etqMinMax" type="checkbox" checked> Mín / Máx</label>
         </div>
       </div>
     </div>
@@ -200,19 +199,13 @@
       <button id="btnLimpiarSel" class="secondary small">Limpiar selección</button>
       <span id="etqSelCount" class="hint"></span>
     </div>
-    <div class="table-wrapper short"><table><thead><tr><th></th><th>Código</th><th>Descripción</th><th>Categoría</th><th>Ubicación</th><th>Copias</th></tr></thead><tbody id="etiquetasTbody"></tbody></table></div>
+    <div class="table-wrapper short"><table><thead><tr><th></th><th>Código</th><th>Descripción</th><th>Categoría</th><th>Ubicación</th><th>Cantidad (Qty)</th><th>Copias</th></tr></thead><tbody id="etiquetasTbody"></tbody></table></div>
     <div class="filters-row">
-      <button id="btnGenerarZpl">Generar ZPL</button>
-      <button id="btnImprimirZebra" class="btn-verde">Imprimir en Zebra</button>
-      <button id="btnCopiarZpl" class="secondary">Copiar ZPL</button>
-      <button id="btnDescargarZpl" class="secondary">Descargar .zpl</button>
-      <button id="btnPreviewZpl" class="secondary">Vista previa (Labelary)</button>
+      <button id="btnPdfEtiquetas" class="btn-verde">Descargar PDF</button>
+      <span class="hint">El código de la etiqueta es 1P + código del material + 2Q + cantidad (ej. 1PMROBAG12Q300). Cada etiqueta es una página del tamaño elegido; imprime el PDF al 100% (tamaño real, sin "ajustar a la página") con el tamaño de etiqueta configurado en el driver de la Zebra.</span>
     </div>
-    <span class="hint">"Imprimir en Zebra" envía el ZPL a la impresora predeterminada mediante Zebra Browser Print instalado en la PC. Sin Browser Print, descarga el .zpl y envíalo con Zebra Setup Utilities, o copia el ZPL. La vista previa envía el ZPL al servicio público labelary.com.</span>
-    <div class="zpl-area">
-      <textarea id="zplOutput" rows="14" readonly placeholder="Aquí aparecerá el código ZPL generado"></textarea>
-      <div class="zpl-preview"><img id="zplPreview" alt="Vista previa de la primera etiqueta" style="display:none"></div>
-    </div>
+    <div class="section-header"><h3>Vista previa</h3></div>
+    <div id="etqPreview" class="etq-preview"></div>
   </section>
 
   <!-- ================= ÓRDENES PENDIENTES ================= -->

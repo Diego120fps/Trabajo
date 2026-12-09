@@ -54,7 +54,7 @@ var catalogo=[], movimientos=[], solicitudes=[], usuarios=[], domoUsers=[];
 var ES_ADMIN=false, SIN_USUARIOS=false, tabActual='Inventario';
 var info={};          // codigo -> {stock, comprometido, disponible, ultimoMov, estado}
 var carrito=[];       // [{codigo, cantidad}]
-var selEtq={};        // codigo -> copias
+var selEtq={};        // codigo -> {qty, copias}
 var editandoCat=null; // documento del catálogo en edición
 var imgPendiente=null; // null = sin cambio, 'QUITAR' o dataURL nueva
 var imgCache={};       // imagenId -> Promise<dataURL>
@@ -118,13 +118,10 @@ function init(){
   $('mostrarInactivosUsr').addEventListener('change',renderUsuarios);
   // Etiquetas
   ['buscarEtq','filtroCategoriaEtq'].forEach(function(id){$(id).addEventListener('input',renderEtiquetas);});
-  $('btnSelVisibles').onclick=function(){etqVisibles().forEach(function(m){if(!selEtq[m.codigo])selEtq[m.codigo]=1;});renderEtiquetas();};
+  $('btnSelVisibles').onclick=function(){etqVisibles().forEach(function(m){if(!selEtq[m.codigo])selEtq[m.codigo]={qty:'',copias:1};});renderEtiquetas();};
   $('btnLimpiarSel').onclick=function(){selEtq={};renderEtiquetas();};
-  $('btnGenerarZpl').onclick=function(){generarZpl();};
-  $('btnCopiarZpl').onclick=copiarZpl;
-  $('btnDescargarZpl').onclick=function(){var z=zplActual();if(z)descargar('etiquetas_mro.zpl',z,'text/plain');};
-  $('btnImprimirZebra').onclick=imprimirZebra;
-  $('btnPreviewZpl').onclick=previewZpl;
+  ['etqTamano','etqDpi','etqCodigo','etqDesc','etqCat','etqUbic'].forEach(function(id){$(id).addEventListener('change',previewEtiquetas);});
+  $('btnPdfEtiquetas').onclick=descargarPdfEtiquetas;
   // Modal
   $('motivoCerrar').onclick=cerrarModal;
 
@@ -789,7 +786,11 @@ function importarPegado(){
     .then(function(){setBusy(false);});
 }
 
-// ================= Etiquetas ZPL =================
+// ================= Etiquetas (vista previa + PDF) =================
+// El código de la etiqueta es la concatenación 1P<item>2Q<cantidad>, p. ej. 1PMROBAG12Q300.
+var ETQ_PREF_ITEM='1P', ETQ_PREF_QTY='2Q';
+var TAMANOS={'4x2':{w:4,h:2},'4x1':{w:4,h:1},'2x1':{w:2,h:1},'4x0.75':{w:4,h:0.75}};
+var ETQ_PREVIEW_MAX=12, ETQ_MAX_PAGINAS=5000;
 function etqVisibles(){
   var q=$('buscarEtq').value.toLowerCase(),cat=$('filtroCategoriaEtq').value;
   return activos().map(function(d){return d.content;}).filter(function(m){
@@ -801,138 +802,304 @@ function etqVisibles(){
 function renderEtiquetas(){
   var body=$('etiquetasTbody');body.innerHTML='';
   var rows=etqVisibles();
-  if(!rows.length)empty(body,6,'No hay materiales para los filtros seleccionados.');
+  if(!rows.length)empty(body,7,'No hay materiales para los filtros seleccionados.');
   rows.forEach(function(m){
+    var s=selEtq[m.codigo];
     var tr=document.createElement('tr'),td=document.createElement('td'),ck=document.createElement('input');
-    ck.type='checkbox';ck.checked=!!selEtq[m.codigo];
-    ck.onchange=function(){if(ck.checked)selEtq[m.codigo]=num(cp.value)||1;else delete selEtq[m.codigo];contarSel();};
+    var qt=document.createElement('input'),cp=document.createElement('input');
+    function sync(){if(ck.checked)selEtq[m.codigo]={qty:qt.value.trim(),copias:Math.max(1,Math.floor(num(cp.value))||1)};else delete selEtq[m.codigo];contarSel();previewEtiquetas();}
+    ck.type='checkbox';ck.checked=!!s;ck.onchange=sync;
     td.appendChild(ck);tr.appendChild(td);
     add(tr,m.codigo);add(tr,m.descripcion);add(tr,m.categoria);add(tr,m.ubicacion);
-    var tdc=document.createElement('td'),cp=document.createElement('input');
-    cp.type='number';cp.min='1';cp.step='1';cp.value=selEtq[m.codigo]||1;cp.style.width='70px';
-    cp.oninput=function(){if(selEtq[m.codigo])selEtq[m.codigo]=Math.max(1,Math.floor(num(cp.value))||1);};
+    var tdq=document.createElement('td');
+    qt.type='number';qt.min='0';qt.step='any';qt.value=s?s.qty:'';qt.style.width='90px';qt.placeholder='Qty';
+    qt.oninput=function(){if(!ck.checked&&qt.value!==''){ck.checked=true;}sync();};
+    tdq.appendChild(qt);tr.appendChild(tdq);
+    var tdc=document.createElement('td');
+    cp.type='number';cp.min='1';cp.step='1';cp.value=s?s.copias:1;cp.style.width='70px';
+    cp.oninput=function(){if(ck.checked)sync();};
     tdc.appendChild(cp);tr.appendChild(tdc);
     body.appendChild(tr);
   });
-  contarSel();
+  contarSel();previewEtiquetas();
 }
 function contarSel(){
-  var n=Object.keys(selEtq).length,t=Object.keys(selEtq).reduce(function(a,k){return a+selEtq[k];},0);
-  $('etqSelCount').textContent=n?n+' material(es) seleccionado(s), '+t+' etiqueta(s).':'';
+  var ks=Object.keys(selEtq),t=ks.reduce(function(a,k){return a+selEtq[k].copias;},0);
+  $('etqSelCount').textContent=ks.length?ks.length+' material(es) seleccionado(s), '+t+' etiqueta(s) en el PDF.':'';
 }
-// Escapa el texto para ^FH (indicador "_" en hexadecimal).
-function zplTxt(s){return String(s===undefined||s===null?'':s).replace(/[_^~\\]/g,function(ch){return '_'+ch.charCodeAt(0).toString(16).toUpperCase();}).replace(/[\r\n]+/g,' ');}
-function cortar(s,n){s=String(s||'');return s.length>n?s.slice(0,n-1)+'…':s;}
-// Plantillas en puntos de 203 dpi; se escalan si la impresora es de 300 dpi.
-var TAMANOS={
-  '4x2':{w:4,h:2},'4x1':{w:4,h:1},'2x1':{w:2,h:1},'4x0.75':{w:4,h:0.75}
-};
-function zplEtiqueta(m,copias,cfg){
-  var k=cfg.dpi/203,S=function(v){return Math.round(v*k);};
-  var t=TAMANOS[cfg.tamano],W=S(t.w*203),H=S(t.h*203);
-  var lineas=[],extra=[];
-  if(cfg.cat&&m.categoria)extra.push(m.categoria);
-  if(cfg.ubic&&m.ubicacion)extra.push('Ubic: '+m.ubicacion);
-  if(cfg.minmax&&aplicaMinMax(m)&&(tieneValor(m.minimo)||tieneValor(m.maximo)))extra.push('Min: '+(tieneValor(m.minimo)?m.minimo:'-')+'  Max: '+(tieneValor(m.maximo)?m.maximo:'-'));
-  var extraTxt=extra.join('  |  ');
-  var txt=function(x,y,h,data,ancho,lineasMax){
-    var fb=ancho?'^FB'+S(ancho)+','+(lineasMax||1)+',0,L,0':'';
-    return '^FO'+S(x)+','+S(y)+'^A0N,'+S(h)+','+S(h)+fb+'^FH^FD'+zplTxt(data)+'^FS';
-  };
-  var codigo=function(x,y,alto,qrMag,modulo){
-    if(cfg.codigo==='qr')return '^FO'+S(x)+','+S(y)+'^BQN,2,'+Math.max(1,Math.round(qrMag*k))+'^FH^FDQA,'+zplTxt(m.codigo)+'^FS';
-    var by=Math.max(1,Math.round((modulo||2)*k));
-    return '^FO'+S(x)+','+S(y)+'^BY'+by+',3,'+S(alto)+'^BCN,'+S(alto)+',N,N,N^FH^FD'+zplTxt(m.codigo)+'^FS';
-  };
-  var largo=String(m.codigo).length,mod=largo>12?1:2,mod42=largo>14?2:3;
-  switch(cfg.tamano){
-    case '4x2':
-      lineas.push(txt(25,20,48,m.codigo,560,1));
-      if(cfg.desc)lineas.push(txt(25,80,28,m.descripcion,cfg.codigo==='qr'?560:760,2));
-      if(cfg.codigo==='qr'){lineas.push(codigo(600,15,0,7));}
-      else lineas.push(codigo(25,155,110,0,mod42));
-      if(extraTxt)lineas.push(txt(25,cfg.codigo==='qr'?160:290,24,extraTxt,760,2));
-      lineas.push(txt(25,360,20,'MRO',100,1));
-      break;
-    case '4x1':
-      lineas.push(txt(20,12,36,m.codigo,cfg.codigo==='qr'?600:430,1));
-      if(cfg.desc)lineas.push(txt(20,55,22,cortar(m.descripcion,90),cfg.codigo==='qr'?600:430,2));
-      if(extraTxt)lineas.push(txt(20,160,20,extraTxt,cfg.codigo==='qr'?600:780,1));
-      lineas.push(cfg.codigo==='qr'?codigo(640,10,0,4):codigo(460,20,120,0,mod));
-      break;
-    case '2x1':
-      lineas.push(txt(12,8,28,m.codigo,cfg.codigo==='qr'?250:380,1));
-      if(cfg.codigo==='qr'){
-        lineas.push(codigo(270,8,0,3));
-        if(cfg.desc)lineas.push(txt(12,45,18,cortar(m.descripcion,60),250,3));
-        if(extraTxt)lineas.push(txt(12,165,16,extraTxt,380,1));
-      }else{
-        lineas.push(codigo(12,42,70,0,largo>8?1:2));
-        if(cfg.desc)lineas.push(txt(12,122,18,cortar(m.descripcion,40),380,1));
-        if(extraTxt)lineas.push(txt(12,150,16,extraTxt,380,2));
-      }
-      break;
-    default: // 4x0.75
-      lineas.push(txt(15,8,30,m.codigo,cfg.codigo==='qr'?640:440,1));
-      if(cfg.desc)lineas.push(txt(15,45,20,cortar(m.descripcion,50),cfg.codigo==='qr'?640:440,1));
-      if(extraTxt)lineas.push(txt(15,75,18,extraTxt,cfg.codigo==='qr'?640:440,2));
-      lineas.push(cfg.codigo==='qr'?codigo(680,8,0,3):codigo(460,12,95,0,mod));
-  }
-  return '^XA\n^CI28\n^PW'+W+'\n^LL'+H+'\n^LH0,0\n'+lineas.join('\n')+'\n^PQ'+copias+',0,1,Y\n^XZ';
-}
+function fmtQty(v){var n=Number(String(v).replace(/,/g,''));return isFinite(n)?String(n):String(v);}
+function etqDato(m,qty){return ETQ_PREF_ITEM+String(m.codigo).trim()+ETQ_PREF_QTY+fmtQty(qty);}
 function etqConfig(){
   return {tamano:$('etqTamano').value,dpi:Number($('etqDpi').value),codigo:$('etqCodigo').value,
-    desc:$('etqDesc').checked,cat:$('etqCat').checked,ubic:$('etqUbic').checked,minmax:$('etqMinMax').checked};
+    desc:$('etqDesc').checked,cat:$('etqCat').checked,ubic:$('etqUbic').checked};
 }
-function generarZpl(silencioso){
-  var codigos=Object.keys(selEtq);
-  if(!codigos.length){if(!silencioso)showError('Selecciona al menos un material para generar etiquetas.');return '';}
-  var cfg=etqConfig();
-  var zpl=codigos.sort().map(function(c){var d=matDoc(c);return d?zplEtiqueta(d.content,selEtq[c],cfg):'';}).filter(Boolean).join('\n');
-  $('zplOutput').value=zpl;
-  if(!silencioso)showOk('ZPL generado para '+codigos.length+' material(es).');
-  return zpl;
+// Lista de etiquetas a imprimir; valida que todas tengan Qty.
+function etqSeleccion(){
+  var faltan=[],items=[];
+  Object.keys(selEtq).sort().forEach(function(c){
+    var d=matDoc(c),s=selEtq[c];if(!d)return;
+    if(s.qty===''||!(Number(s.qty)>0))faltan.push(c);else items.push({m:d.content,qty:s.qty,copias:s.copias});
+  });
+  return {items:items,faltan:faltan};
 }
-function zplActual(){return generarZpl(true)||($('zplOutput').value||'');}
-function copiarZpl(){
-  var z=zplActual();if(!z){showError('Selecciona al menos un material.');return;}
-  var ok=function(){showOk('ZPL copiado al portapapeles.');};
-  if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(z).then(ok).catch(fallback);else fallback();
-  function fallback(){var ta=$('zplOutput');ta.value=z;ta.select();try{document.execCommand('copy');ok();}catch(e){showError('No se pudo copiar; selecciona el texto y usa Ctrl+C.');}}
-}
-// Zebra Browser Print expone un servicio local (https 9101 / http 9100).
-var BROWSER_PRINT=['https://localhost:9101','http://localhost:9100'];
-function imprimirZebra(){
-  var z=zplActual();if(!z){showError('Selecciona al menos un material.');return;}
-  setBusy(true);clearStatus();
-  function intentar(i){
-    if(i>=BROWSER_PRINT.length)return Promise.reject(new Error('No se encontró Zebra Browser Print en esta PC.'));
-    var base=BROWSER_PRINT[i];
-    return fetch(base+'/default?type=printer').then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.text();})
-      .then(function(t){
-        if(!t)throw new Error('Browser Print no tiene una impresora predeterminada.');
-        var printer=JSON.parse(t);
-        return fetch(base+'/write',{method:'POST',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify({device:printer,data:z})})
-          .then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return printer;});
-      })
-      .catch(function(e){if(/predeterminada/.test(e.message))throw e;return intentar(i+1);});
+
+// ---- Code 128 (conjuntos B y C) ----
+var C128=['212222','222122','222221','121223','121322','131222','122213','122312','132212','221213','221312','231212','112232','122132','122231','113222','123122','123221','223211','221132','221231','213212','223112','312131','311222','321122','321221','312212','322112','322211','212123','212321','232121','111323','131123','131321','112313','132113','132311','211313','231113','231311','112133','112331','132131','113123','113321','133121','313121','211331','231131','213113','213311','213131','311123','311321','331121','312113','312311','332111','314111','221411','431111','111224','111422','121124','121421','141122','141221','112214','112412','122114','122411','142112','142211','241211','221114','413111','241112','134111','111242','121142','121241','114212','124112','124211','411212','421112','421211','212141','214121','412121','111143','111341','131141','114113','114311','411113','411311','113141','114131','311141','411131','211412','211214','211232','2331112'];
+function code128(txt){
+  var s=String(txt),i,codes=[],set=null;
+  for(i=0;i<s.length;i++){var c=s.charCodeAt(i);if(c<32||c>126)throw new Error('El código "'+s+'" tiene caracteres que no admite Code 128 ("'+s[i]+'"). Usa QR o corrige el código del material.');}
+  function digitos(p){var n=0;while(p+n<s.length&&/\d/.test(s[p+n]))n++;return n;}
+  i=0;
+  while(i<s.length){
+    var d=digitos(i),usarC=d>=4&&(set==='C'||i===0||d>=6||i+d===s.length);
+    if(usarC){
+      if(d%2&&set!=='C'){ // primero un dígito en B para dejar par
+        if(set!=='B'){codes.push(set===null?104:100);set='B';}
+        codes.push(s.charCodeAt(i)-32);i++;d--;
+      }
+      if(set!=='C'){codes.push(set===null?105:99);set='C';}
+      while(d>=2){codes.push(Number(s.substr(i,2)));i+=2;d-=2;}
+    }else{
+      if(set!=='B'){codes.push(set===null?104:100);set='B';}
+      codes.push(s.charCodeAt(i)-32);i++;
+    }
   }
-  intentar(0).then(function(p){showOk('Etiquetas enviadas a '+(p.name||'la impresora Zebra')+'.');})
-    .catch(function(e){showError(errText(e)+' Instala/abre Zebra Browser Print y define una impresora predeterminada, o usa "Descargar .zpl".');})
-    .then(function(){setBusy(false);});
+  var chk=codes[0];for(i=1;i<codes.length;i++)chk+=codes[i]*i;codes.push(chk%103,106);
+  var mods=[];codes.forEach(function(c){C128[c].split('').forEach(function(w){mods.push(Number(w));});});
+  return mods; // anchos alternos barra/espacio en módulos, empieza con barra
 }
-function previewZpl(){
-  var codigos=Object.keys(selEtq).sort();
-  if(!codigos.length){showError('Selecciona al menos un material.');return;}
-  var cfg=etqConfig(),t=TAMANOS[cfg.tamano],d=matDoc(codigos[0]);
-  var zpl=zplEtiqueta(d.content,1,cfg);
-  generarZpl(true);
-  setBusy(true);clearStatus();
-  fetch('https://api.labelary.com/v1/printers/'+(cfg.dpi===300?'12':'8')+'dpmm/labels/'+t.w+'x'+t.h+'/0/',{method:'POST',headers:{'Accept':'image/png','Content-Type':'application/x-www-form-urlencoded'},body:zpl})
-    .then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.blob();})
-    .then(function(b){var img=$('zplPreview');img.src=URL.createObjectURL(b);img.style.display='';showOk('Vista previa de '+d.content.codigo+'.');})
-    .catch(function(e){showError('No se pudo obtener la vista previa (labelary.com): '+errText(e));})
-    .then(function(){setBusy(false);});
+
+// ---- QR (modo byte, nivel M, versiones 1-10) ----
+var QR_M={1:[10,[[1,16]]],2:[16,[[1,28]]],3:[26,[[1,44]]],4:[18,[[2,32]]],5:[24,[[2,43]]],6:[16,[[4,27]]],7:[18,[[4,31]]],8:[22,[[2,38],[2,39]]],9:[22,[[3,36],[2,37]]],10:[26,[[4,43],[1,44]]]};
+var QR_ALIGN={2:[6,18],3:[6,22],4:[6,26],5:[6,30],6:[6,34],7:[6,22,38],8:[6,24,42],9:[6,26,46],10:[6,28,50]};
+function qrCode(txt){
+  var bytes=Array.prototype.slice.call(new TextEncoder().encode(String(txt)));
+  var ver,info,cap;
+  for(ver=1;ver<=10;ver++){info=QR_M[ver];cap=info[1].reduce(function(a,g){return a+g[0]*g[1];},0);if(4+(ver<10?8:16)+bytes.length*8<=cap*8)break;}
+  if(ver>10)throw new Error('Texto demasiado largo para el QR.');
+  var bits=[];function put(v,n){for(var k=n-1;k>=0;k--)bits.push((v>>>k)&1);}
+  put(4,4);put(bytes.length,ver<10?8:16);bytes.forEach(function(b){put(b,8);});
+  put(0,Math.min(4,cap*8-bits.length));while(bits.length%8)bits.push(0);
+  var data=[];for(var k=0;k<bits.length;k+=8){var b=0;for(var j=0;j<8;j++)b=(b<<1)|bits[k+j];data.push(b);}
+  for(var pad=0xEC;data.length<cap;pad^=0xEC^0x11)data.push(pad);
+  // Reed-Solomon GF(256)
+  var EXP=[],LOG=[],x=1;for(k=0;k<255;k++){EXP[k]=x;LOG[x]=k;x<<=1;if(x&256)x^=0x11D;}
+  function mul(a,b){return a&&b?EXP[(LOG[a]+LOG[b])%255]:0;}
+  var nec=info[0],gen=[1];
+  for(k=0;k<nec;k++){var g2=new Array(gen.length+1).fill(0);for(j=0;j<gen.length;j++){g2[j]^=gen[j];g2[j+1]^=mul(gen[j],EXP[k]);}gen=g2;}
+  function rs(blk){var r=new Array(nec).fill(0);blk.forEach(function(v){var f=v^r[0];r.shift();r.push(0);for(var j=0;j<nec;j++)r[j]^=mul(gen[j+1],f);});return r;}
+  var blocks=[],pos=0;info[1].forEach(function(g){for(var n=0;n<g[0];n++){var bl=data.slice(pos,pos+g[1]);pos+=g[1];blocks.push({d:bl,e:rs(bl)});}});
+  var cw=[],maxD=Math.max.apply(null,blocks.map(function(b){return b.d.length;}));
+  for(k=0;k<maxD;k++)blocks.forEach(function(b){if(k<b.d.length)cw.push(b.d[k]);});
+  for(k=0;k<nec;k++)blocks.forEach(function(b){cw.push(b.e[k]);});
+  var N=ver*4+17,M=[],F=[];for(k=0;k<N;k++){M.push(new Array(N).fill(0));F.push(new Array(N).fill(false));}
+  function setF(cx,cy,v){M[cy][cx]=v?1:0;F[cy][cx]=true;}
+  for(k=0;k<N;k++){setF(6,k,k%2===0);setF(k,6,k%2===0);}
+  [[3,3],[N-4,3],[3,N-4]].forEach(function(c){for(var dy=-4;dy<=4;dy++)for(var dx=-4;dx<=4;dx++){var xx=c[0]+dx,yy=c[1]+dy;if(xx<0||yy<0||xx>=N||yy>=N)continue;var dd=Math.max(Math.abs(dx),Math.abs(dy));setF(xx,yy,dd!==2&&dd!==4);}});
+  var al=QR_ALIGN[ver]||[];
+  al.forEach(function(ax,ia){al.forEach(function(ay,ib){
+    if((ia===0&&ib===0)||(ia===0&&ib===al.length-1)||(ia===al.length-1&&ib===0))return;
+    for(var dy=-2;dy<=2;dy++)for(var dx=-2;dx<=2;dx++)setF(ax+dx,ay+dy,Math.max(Math.abs(dx),Math.abs(dy))!==1);
+  });});
+  function formato(mask){
+    var d=(0<<3)|mask,r=d;for(var q=0;q<10;q++)r=(r<<1)^((r>>>9)*0x537);
+    var b=((d<<10)|r)^0x5412,bit=function(q){return (b>>>q)&1;};
+    for(q=0;q<=5;q++)setF(8,q,bit(q));setF(8,7,bit(6));setF(8,8,bit(7));setF(7,8,bit(8));
+    for(q=9;q<15;q++)setF(14-q,8,bit(q));
+    for(q=0;q<8;q++)setF(N-1-q,8,bit(q));for(q=8;q<15;q++)setF(8,N-15+q,bit(q));
+    setF(8,N-8,1);
+  }
+  formato(0);
+  if(ver>=7){var r2=ver;for(k=0;k<12;k++)r2=(r2<<1)^((r2>>>11)*0x1F25);var vb=(ver<<12)|r2;
+    for(k=0;k<18;k++){var bt=(vb>>>k)&1,a=N-11+k%3,c2=Math.floor(k/3);setF(a,c2,bt);setF(c2,a,bt);}}
+  // Datos en zigzag
+  var bi=0,tot=cw.length*8;
+  for(var right=N-1;right>=1;right-=2){
+    if(right===6)right=5;
+    for(var vert=0;vert<N;vert++)for(j=0;j<2;j++){
+      var xx=right-j,up=((right+1)&2)===0,yy=up?N-1-vert:vert;
+      if(!F[yy][xx]&&bi<tot){M[yy][xx]=(cw[bi>>>3]>>>(7-(bi&7)))&1;bi++;}
+    }
+  }
+  var MASKS=[function(x,y){return (x+y)%2===0;},function(x,y){return y%2===0;},function(x,y){return x%3===0;},function(x,y){return (x+y)%3===0;},
+    function(x,y){return (Math.floor(x/3)+Math.floor(y/2))%2===0;},function(x,y){return x*y%2+x*y%3===0;},function(x,y){return (x*y%2+x*y%3)%2===0;},function(x,y){return ((x+y)%2+x*y%3)%2===0;}];
+  function aplicar(mk){for(var y=0;y<N;y++)for(var x=0;x<N;x++)if(!F[y][x]&&MASKS[mk](x,y))M[y][x]^=1;}
+  function penal(){
+    var p=0,y,x,run,dark=0;
+    for(y=0;y<N;y++){run=1;for(x=1;x<N;x++){if(M[y][x]===M[y][x-1]){run++;if(run===5)p+=3;else if(run>5)p++;}else run=1;}}
+    for(x=0;x<N;x++){run=1;for(y=1;y<N;y++){if(M[y][x]===M[y-1][x]){run++;if(run===5)p+=3;else if(run>5)p++;}else run=1;}}
+    for(y=0;y<N-1;y++)for(x=0;x<N-1;x++){var v=M[y][x];if(v===M[y][x+1]&&v===M[y+1][x]&&v===M[y+1][x+1])p+=3;}
+    for(y=0;y<N;y++)for(x=0;x<N;x++)dark+=M[y][x];
+    return p+Math.floor(Math.abs(dark*20-N*N*10)/(N*N))*10;
+  }
+  var mejor=0,mejorP=Infinity;
+  for(k=0;k<8;k++){aplicar(k);formato(k);var pp=penal();if(pp<mejorP){mejorP=pp;mejor=k;}aplicar(k);}
+  aplicar(mejor);formato(mejor);
+  return M;
+}
+
+// ---- Diseño de la etiqueta en puntos (72 pt = 1 in), origen arriba-izquierda ----
+var ETQ_ESTILO={
+  '4x2':{m:9,code:20,qty:16,desc:10,descL:2,extra:8,bar:46,hri:8,qr:100},
+  '4x1':{m:4,code:12,qty:11,desc:7,descL:1,extra:6.5,bar:22,hri:6,qr:62},
+  '2x1':{m:4,code:11,qty:10,desc:6.5,descL:1,extra:6,bar:24,hri:6,qr:52},
+  '4x0.75':{m:3.5,code:10,qty:9,desc:6.5,descL:1,extra:0,bar:17,hri:5.5,qr:46}
+};
+var _medidor=null;
+function anchoTxt(t,sz,bold){
+  if(!_medidor)_medidor=document.createElement('canvas').getContext('2d');
+  _medidor.font=(bold?'bold ':'')+sz+'px Helvetica, Arial, sans-serif';return _medidor.measureText(String(t)).width;
+}
+function ajustarLineas(t,sz,bold,maxW,maxL){
+  var pal=String(t||'').replace(/\s+/g,' ').trim().split(' '),lin=[],cur='';
+  if(!pal[0])return [];
+  for(var i=0;i<pal.length;i++){
+    var prueba=cur?cur+' '+pal[i]:pal[i];
+    if(anchoTxt(prueba,sz,bold)<=maxW||!cur){cur=prueba;}else{lin.push(cur);cur=pal[i];if(lin.length===maxL)break;}
+  }
+  if(lin.length<maxL&&cur)lin.push(cur);
+  var cortado=lin.join(' ').length<String(t).replace(/\s+/g,' ').trim().length;
+  lin=lin.slice(0,maxL);
+  var u=lin.length-1;
+  if(cortado||anchoTxt(lin[u],sz,bold)>maxW){var s=lin[u];while(s.length>1&&anchoTxt(s+'…',sz,bold)>maxW)s=s.slice(0,-1);lin[u]=s+(cortado||s!==lin[u]?'…':'');}
+  return lin;
+}
+function etqLayout(m,qty,cfg){
+  var t=TAMANOS[cfg.tamano],W=t.w*72,H=t.h*72,e=ETQ_ESTILO[cfg.tamano],P=[];
+  var dot=72/cfg.dpi,dato=etqDato(m,qty),qr=cfg.codigo==='qr',aviso='';
+  function txt(x,y,sz,s,bold,align){P.push({t:'txt',x:x,y:y,sz:sz,s:s,b:!!bold,a:align||'l'});}
+  var extra=[];if(cfg.cat&&m.categoria)extra.push(m.categoria);if(cfg.ubic&&m.ubicacion)extra.push('Ubic: '+m.ubicacion);
+  var extraTxt=extra.join('  |  ');
+  var qrLado=0,qrX=0;
+  if(qr){qrLado=Math.min(e.qr,H-2*e.m);qrX=W-e.m-qrLado;}
+  var x0=e.m,anchoTxtCol=(qr?qrX-6:W-e.m)-x0,y=e.m;
+  // Código + Qty en la primera línea
+  var qtyTxt='Qty: '+fmtQty(qty),qtyW=anchoTxt(qtyTxt,e.qty,true);
+  var codW=anchoTxtCol-qtyW-8,codSz=e.code;
+  while(codSz>e.code*0.6&&anchoTxt(m.codigo,codSz,true)>codW)codSz-=0.5;
+  txt(x0,y+(e.code-codSz),codSz,ajustarLineas(m.codigo,codSz,true,codW,1)[0]||'',true);
+  txt(x0+anchoTxtCol,y+(e.code-e.qty),e.qty,qtyTxt,true,'r');
+  y+=e.code+2;
+  var desc=cfg.desc?m.descripcion:'';
+  if(!e.extra&&extraTxt){desc=[desc,extraTxt].filter(Boolean).join('  |  ');extraTxt='';}
+  if(desc){var dl=ajustarLineas(desc,e.desc,false,anchoTxtCol,qr?e.descL+1:e.descL);dl.forEach(function(l){txt(x0,y,e.desc,l);y+=e.desc*1.15;});y+=1;}
+  if(extraTxt){txt(x0,y,e.extra,ajustarLineas(extraTxt,e.extra,false,anchoTxtCol,1)[0]);y+=e.extra*1.15+1;}
+  if(qr){
+    var M=qrCode(dato),n=M.length,mod=Math.max(dot,Math.floor(qrLado/(n+2)/dot)*dot),lado=mod*n;
+    var qx=qrX+(qrLado-lado)/2,qy=(H-lado)/2;
+    for(var r=0;r<n;r++)for(var c=0;c<n;c++)if(M[r][c])P.push({t:'rect',x:qx+c*mod,y:qy+r*mod,w:mod,h:mod});
+    var hl=ajustarLineas(dato,e.hri,false,anchoTxtCol,2);
+    var hy=H-e.m-hl.length*e.hri*1.15;hl.forEach(function(l){txt(x0,Math.max(y,hy),e.hri,l);hy+=e.hri*1.15;});
+  }else{
+    var mods=code128(dato),total=mods.reduce(function(a,b){return a+b;},0);
+    var disp=W-2*e.m-2*10*dot,mw=Math.floor(disp/total/dot)*dot;
+    if(mw<dot)mw=disp/total; // no cabe con módulos enteros de punto
+    var bw=mw*total,bx=(W-bw)/2,by=H-e.m-e.hri-1-e.bar,cx=bx;
+    by=Math.max(by,y);var bh=H-e.m-e.hri-1-by;
+    mods.forEach(function(w,i){if(i%2===0)P.push({t:'rect',x:cx,y:by,w:w*mw,h:bh});cx+=w*mw;});
+    txt(W/2,H-e.m-e.hri,e.hri,dato,false,'c');
+    if(mw<2*dot-1e-6)aviso='Código largo para este tamaño: las barras quedan de 1 punto y pueden no leerse. Usa QR, una etiqueta más ancha o impresora de 300 dpi.';
+  }
+  return {W:W,H:H,P:P,dato:dato,aviso:aviso};
+}
+function etqSvg(L){
+  var ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');
+  svg.setAttribute('viewBox','0 0 '+L.W+' '+L.H);svg.setAttribute('class','etq-svg');
+  svg.style.width=Math.min(L.W*1.4,420)+'px';
+  var bg=document.createElementNS(ns,'rect');bg.setAttribute('width',L.W);bg.setAttribute('height',L.H);bg.setAttribute('fill','#fff');svg.appendChild(bg);
+  var d='';
+  L.P.forEach(function(p){
+    if(p.t==='rect'){d+='M'+p.x.toFixed(3)+' '+p.y.toFixed(3)+'h'+p.w.toFixed(3)+'v'+p.h.toFixed(3)+'h'+(-p.w).toFixed(3)+'z';return;}
+    var t=document.createElementNS(ns,'text');t.setAttribute('x',p.x);t.setAttribute('y',p.y+p.sz*0.8);t.setAttribute('font-size',p.sz);
+    t.setAttribute('font-family','Helvetica, Arial, sans-serif');if(p.b)t.setAttribute('font-weight','bold');
+    t.setAttribute('text-anchor',p.a==='r'?'end':p.a==='c'?'middle':'start');t.textContent=p.s;svg.appendChild(t);
+  });
+  var path=document.createElementNS(ns,'path');path.setAttribute('d',d);path.setAttribute('fill','#000');path.setAttribute('shape-rendering','crispEdges');svg.appendChild(path);
+  return svg;
+}
+var _prevTimer=null;
+function previewEtiquetas(){clearTimeout(_prevTimer);_prevTimer=setTimeout(pintarPreview,120);}
+function pintarPreview(){
+  var box=$('etqPreview');if(!box)return;box.innerHTML='';
+  var cfg=etqConfig(),ks=Object.keys(selEtq).sort();
+  if(!ks.length){box.innerHTML='<span class="hint">Selecciona materiales y captura la cantidad (Qty) para ver la vista previa.</span>';return;}
+  ks.slice(0,ETQ_PREVIEW_MAX).forEach(function(c){
+    var d=matDoc(c);if(!d)return;var s=selEtq[c],card=document.createElement('div');card.className='etq-card';
+    try{
+      if(s.qty===''||!(Number(s.qty)>0))throw new Error('Falta la cantidad (Qty).');
+      var L=etqLayout(d.content,s.qty,cfg);card.appendChild(etqSvg(L));
+      if(L.aviso){var av=document.createElement('div');av.className='etq-aviso';av.textContent=L.aviso;card.appendChild(av);}
+    }catch(e){var w=document.createElement('div');w.className='etq-warn';w.textContent=c+': '+errText(e);card.appendChild(w);}
+    var cap=document.createElement('div');cap.className='hint';cap.textContent=c+' · '+s.copias+' copia(s)';card.appendChild(cap);
+    box.appendChild(card);
+  });
+  if(ks.length>ETQ_PREVIEW_MAX){var mas=document.createElement('span');mas.className='hint';mas.textContent='… y '+(ks.length-ETQ_PREVIEW_MAX)+' material(es) más (se incluyen en el PDF).';box.appendChild(mas);}
+}
+
+// ---- PDF (sin librerías): una página por etiqueta, del tamaño de la etiqueta ----
+var WINANSI={8230:133,8211:150,8212:151,8216:145,8217:146,8220:147,8221:148,8226:149,8364:128,8482:153};
+function pdfTxt(s){
+  var o='';s=String(s);
+  for(var i=0;i<s.length;i++){
+    var c=s.charCodeAt(i);
+    if(WINANSI[c]){o+='\\'+WINANSI[c].toString(8);continue;} // … – — ‘ ’ “ ” • € en WinAnsi
+    if(c>255||c<32)c=63;
+    var ch=String.fromCharCode(c);
+    if(ch==='('||ch===')'||ch==='\\')o+='\\'+ch;else if(c>126)o+='\\'+('00'+c.toString(8)).slice(-3);else o+=ch;
+  }
+  return o;
+}
+function pdfContenido(L){
+  var H=L.H,f=function(v){return (Math.round(v*1000)/1000).toString();},out=['0 g'];
+  L.P.forEach(function(p){
+    if(p.t==='rect'){out.push(f(p.x)+' '+f(H-p.y-p.h)+' '+f(p.w)+' '+f(p.h)+' re');return;}
+  });
+  out.push('f');
+  L.P.forEach(function(p){
+    if(p.t!=='txt')return;
+    var w=anchoTxt(p.s,p.sz,p.b),x=p.a==='r'?p.x-w:p.a==='c'?p.x-w/2:p.x;
+    out.push('BT /'+(p.b?'F2':'F1')+' '+f(p.sz)+' Tf '+f(x)+' '+f(H-p.y-p.sz*0.8)+' Td ('+pdfTxt(p.s)+') Tj ET');
+  });
+  return out.join('\n');
+}
+function construirPdf(layouts){
+  var objs=[],paginas=[];
+  // 1 catálogo, 2 páginas, 3-4 fuentes; luego pares página/contenido
+  objs[3]='<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>';
+  objs[4]='<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>';
+  var n=5;
+  layouts.forEach(function(L){
+    var c=pdfContenido(L),pid=n,cid=n+1;n+=2;
+    objs[cid]='<< /Length '+c.length+' >>\nstream\n'+c+'\nendstream';
+    objs[pid]='<< /Type /Page /Parent 2 0 R /MediaBox [0 0 '+L.W+' '+L.H+'] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents '+cid+' 0 R >>';
+    paginas.push(pid+' 0 R');
+  });
+  objs[1]='<< /Type /Catalog /Pages 2 0 R /ViewerPreferences << /PrintScaling /None >> >>';
+  objs[2]='<< /Type /Pages /Kids ['+paginas.join(' ')+'] /Count '+paginas.length+' >>';
+  var pdf='%PDF-1.4\n',off=[];
+  for(var i=1;i<n;i++){off[i]=pdf.length;pdf+=i+' 0 obj\n'+objs[i]+'\nendobj\n';}
+  var xref=pdf.length;
+  pdf+='xref\n0 '+n+'\n0000000000 65535 f \n';
+  for(i=1;i<n;i++)pdf+=('0000000000'+off[i]).slice(-10)+' 00000 n \n';
+  pdf+='trailer\n<< /Size '+n+' /Root 1 0 R >>\nstartxref\n'+xref+'\n%%EOF';
+  return pdf;
+}
+function descargarPdfEtiquetas(){
+  var sel=etqSeleccion();
+  if(!sel.items.length&&!sel.faltan.length){showError('Selecciona al menos un material.');return;}
+  if(sel.faltan.length){showError('Captura la cantidad (Qty) de: '+sel.faltan.join(', ')+'.');return;}
+  var total=sel.items.reduce(function(a,it){return a+it.copias;},0);
+  if(total>ETQ_MAX_PAGINAS){showError('Son '+total+' etiquetas; el máximo por PDF es '+ETQ_MAX_PAGINAS+'.');return;}
+  var cfg=etqConfig(),layouts=[];
+  try{
+    sel.items.forEach(function(it){var L=etqLayout(it.m,it.qty,cfg);for(var k=0;k<it.copias;k++)layouts.push(L);});
+  }catch(e){showError(errText(e));return;}
+  var pdf=construirPdf(layouts),bytes=new Uint8Array(pdf.length);
+  for(var i=0;i<pdf.length;i++)bytes[i]=pdf.charCodeAt(i)&255;
+  var a=document.createElement('a');a.href=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'}));
+  a.download='etiquetas_mro_'+cfg.tamano.replace('.','_')+'in_'+new Date().toISOString().slice(0,10)+'.pdf';
+  document.body.appendChild(a);a.click();setTimeout(function(){URL.revokeObjectURL(a.href);a.remove();},1500);
+  showOk('PDF generado: '+total+' etiqueta(s) de '+sel.items.length+' material(es).');
 }
 
 // ================= Órdenes pendientes de llegada =================
