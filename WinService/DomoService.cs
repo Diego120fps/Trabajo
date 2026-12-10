@@ -13,14 +13,14 @@ using Newtonsoft.Json.Linq;
 namespace WinService
 {
     /// <summary>
-    /// Un solo HttpClient para todo el servicio (crear uno por petición agota sockets).
+    /// Un solo HttpClient para todo el servicio (Domo y Banxico) (crear uno por petición agota sockets).
     /// En .NET Framework hay que activar TLS 1.2 a mano o api.domo.com rechaza la conexión.
     /// </summary>
-    internal static class DomoHttp
+    internal static class SharedHttp
     {
         public static readonly HttpClient Client;
 
-        static DomoHttp()
+        static SharedHttp()
         {
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
             Client = new HttpClient { Timeout = TimeSpan.FromMinutes(180) };
@@ -61,7 +61,7 @@ namespace WinService
                     request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
                     request.Content = new StringContent(json, Encoding.UTF8, "application/json");
 
-                    using (HttpResponseMessage response = await DomoHttp.Client.SendAsync(request).ConfigureAwait(false))
+                    using (HttpResponseMessage response = await SharedHttp.Client.SendAsync(request).ConfigureAwait(false))
                     {
                         body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
                         if (!response.IsSuccessStatusCode)

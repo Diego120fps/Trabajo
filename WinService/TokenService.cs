@@ -33,7 +33,7 @@ namespace WinService
                 string auth = Convert.ToBase64String(Encoding.UTF8.GetBytes(_domo.ClientId + ":" + _domo.ClientSecret));
                 request.Headers.Authorization = new AuthenticationHeaderValue("Basic", auth);
 
-                using (HttpResponseMessage response = await DomoHttp.Client.SendAsync(request).ConfigureAwait(false))
+                using (HttpResponseMessage response = await SharedHttp.Client.SendAsync(request).ConfigureAwait(false))
                 {
                     string body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
                     if (!response.IsSuccessStatusCode)
