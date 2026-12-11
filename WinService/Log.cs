@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 
 namespace WinService
 {
@@ -22,7 +23,31 @@ namespace WinService
         private static void Write(string message)
         {
             string safe = (message ?? string.Empty).Replace("{", "{{").Replace("}", "}}");
-            WriteToFile.WriteToFileClass(safe + " {0}", "WinService", "WinService");
+            try
+            {
+                WriteToFile.WriteToFileClass(safe + " {0}", "WinService", "WinService");
+            }
+            catch (Exception ex)
+            {
+                // Si el archivo de log falla (permisos, archivo bloqueado) no se debe tumbar el servicio:
+                // se escribe en el Visor de eventos (Registros de Windows > Aplicación, origen WinService).
+                WriteEventLog("No se pudo escribir el log: " + ex.Message + Environment.NewLine + message, EventLogEntryType.Warning);
+            }
+        }
+
+        public static void WriteEventLog(string message, EventLogEntryType type)
+        {
+            try
+            {
+                string text = message ?? string.Empty;
+                if (text.Length > 30000)
+                    text = text.Substring(0, 30000);
+                EventLog.WriteEntry("WinService", text, type);
+            }
+            catch
+            {
+                // Último recurso: no hay dónde más escribir
+            }
         }
     }
 }

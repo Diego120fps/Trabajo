@@ -21,6 +21,20 @@ namespace WinService
                     _timer = new Timer(Callback, null, Timeout.Infinite, Timeout.Infinite);
             }
 
+            // RunOnStart = true en App.config: corre el proceso 10 segundos después de iniciar
+            // el servicio (útil para probar) y luego sigue con el horario normal.
+            bool runOnStart;
+            bool.TryParse(ConfigurationManager.AppSettings["RunOnStart"], out runOnStart);
+            if (runOnStart)
+            {
+                Log.Info("RunOnStart activo: el proceso se ejecutará en 10 segundos");
+                lock (Sync)
+                {
+                    _timer.Change(TimeSpan.FromSeconds(10), Timeout.InfiniteTimeSpan);
+                }
+                return;
+            }
+
             // Si ExecutionTime está mal escrito, la excepción hace que el servicio no arranque
             // (se ve en services.msc) en lugar de quedarse en un ciclo infinito.
             ScheduleNext(false);
