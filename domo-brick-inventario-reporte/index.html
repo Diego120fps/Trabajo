@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Inventario físico - Reporte diario</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<div class="brick-container">
+
+  <!-- ===== Barra superior ===== -->
+  <div class="topbar">
+    <div>
+      <h2 id="title">Inventario físico · Reporte diario</h2>
+      <div id="statusMsg" class="hint">Cargando...</div>
+    </div>
+    <div class="actions">
+      <label class="inline">Reporte al día
+        <select id="asOfSelect"></select>
+      </label>
+      <label class="inline">Tipo
+        <select id="reportType">
+          <option value="progress">Avance diario</option>
+          <option value="final">Cierre / resultados</option>
+        </select>
+      </label>
+      <button id="btnRefresh" class="secondary">Actualizar datos</button>
+      <button id="btnConfig" class="secondary">Configuración</button>
+    </div>
+  </div>
+
+  <!-- Carga manual de CSV (solo aparece fuera de Domo, para pruebas) -->
+  <div id="csvPanel" class="panel hidden">
+    <b>Modo de prueba (fuera de Domo):</b> carga los dos archivos CSV.
+    <label class="inline">1. Inventario <input type="file" id="csvInv" accept=".csv,text/csv" /></label>
+    <label class="inline">2. Conteos <input type="file" id="csvCnt" accept=".csv,text/csv" /></label>
+    <label class="inline">3. Ajustes (opcional) <input type="file" id="csvAdj" accept=".csv,text/csv" /></label>
+  </div>
+
+  <!-- ===== Configuración ===== -->
+  <div id="configPanel" class="panel hidden">
+    <div class="cfg-grid">
+      <div>
+        <h3>1. Inventario (sistema)</h3>
+        <div id="mapInv" class="map"></div>
+      </div>
+      <div>
+        <h3>2. Conteos (tags)</h3>
+        <div id="mapCnt" class="map"></div>
+      </div>
+      <div>
+        <h3>3. Ajustes (opcional)</h3>
+        <div id="mapAdj" class="map"></div>
+        <div class="row2">
+          <label>Divisor cantidad ajustes<input type="number" id="cfg_adjQtyDiv" /></label>
+          <label>Divisor importe ajustes<input type="number" id="cfg_adjAmtDiv" /></label>
+        </div>
+      </div>
+      <div>
+        <h3>Reglas del cruce</h3>
+        <label class="chk"><input type="checkbox" id="cfg_useLoc" /> Cruzar también por ubicación (planta + ubicación + item)</label>
+        <div class="row2">
+          <label>Divisor cantidad inventario<input type="number" id="cfg_invQtyDiv" /></label>
+          <label>Divisor costo inventario<input type="number" id="cfg_invCostDiv" /></label>
+          <label>Divisor cantidad conteos<input type="number" id="cfg_cntQtyDiv" /></label>
+          <label>El campo de costo es
+            <select id="cfg_costType"><option value="unit">Costo unitario</option><option value="total">Valor total de la línea</option></select></label>
+          <label>Moneda del costo
+            <select id="cfg_currency"><option>USD</option><option>MXN</option></select></label>
+          <label>Tipo de cambio (MXN por USD)<input type="number" step="0.01" id="cfg_fx" /></label>
+          <label>Umbral de reconteo (MXN)<input type="number" id="cfg_thrMXN" /></label>
+          <label>Base del % de avance
+            <select id="cfg_progressBasis"><option value="lines">Líneas (ubicación/item)</option><option value="value">Valor en sistema</option></select></label>
+          <label>Exactitud previa (%)<input type="number" step="0.1" id="cfg_prevAcc" /></label>
+          <label>Etiqueta exactitud previa<input type="text" id="cfg_prevAccLabel" placeholder="January" /></label>
+        </div>
+      </div>
+      <div>
+        <h3>Plantas y metas</h3>
+        <label>Nombres de planta (código=Nombre, uno por línea)<textarea id="cfg_plantNames" rows="5" placeholder="1221=Plataforma&#10;2300=Plataforma&#10;5130=Laredo"></textarea></label>
+        <label>Meta acumulada por día (fecha=%, uno por línea)<textarea id="cfg_targets" rows="5" placeholder="2026-12-12=40&#10;2026-12-14=90&#10;2026-12-15=100"></textarea></label>
+      </div>
+      <div>
+        <h3>Correo</h3>
+        <label>Nombre del inventario<input type="text" id="cfg_title" /></label>
+        <label>Para<input type="text" id="cfg_to" placeholder="correo1@empresa.com; correo2@empresa.com" /></label>
+        <label>CC<input type="text" id="cfg_cc" /></label>
+        <label>Asunto (usa {dia} y {fecha})<input type="text" id="cfg_subject" /></label>
+        <label>Saludo<input type="text" id="cfg_greeting" /></label>
+        <label>Firma<textarea id="cfg_signature" rows="2"></textarea></label>
+      </div>
+    </div>
+    <div class="actions">
+      <button id="btnApplyCfg">Aplicar y recalcular</button>
+      <button id="btnExportCfg" class="secondary">Exportar configuración y notas</button>
+      <label class="secondary filebtn">Importar<input type="file" id="importCfg" accept="application/json" hidden /></label>
+      <span class="hint">La configuración y las notas se guardan en este navegador.</span>
+    </div>
+  </div>
+
+  <!-- ===== Dashboard ===== -->
+  <div id="kpis" class="kpis"></div>
+
+  <div class="grid2">
+    <div class="panel">
+      <div class="section-header"><h3>Avance y varianza por planta</h3>
+        <button id="btnExportPlants" class="secondary small">Exportar a Excel</button></div>
+      <div class="table-wrapper"><table id="plantTable"></table></div>
+    </div>
+    <div class="panel">
+      <div class="section-header"><h3>Avance acumulado vs meta</h3></div>
+      <svg id="trend" width="100%" height="220" role="img" aria-label="Avance acumulado contra meta"></svg>
+      <div class="legend"><span><i class="lg-real"></i>Real</span><span><i class="lg-meta"></i>Meta</span></div>
+    </div>
+  </div>
+
+  <div id="adjPanel" class="panel hidden">
+    <div class="section-header"><h3>Ajustes registrados</h3>
+      <button id="btnExportAdj" class="secondary small">Exportar ajustes del día</button></div>
+    <div class="grid2">
+      <div class="table-wrapper"><table id="adjDayTable"></table></div>
+      <div class="table-wrapper"><table id="adjTopTable"></table></div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="section-header"><h3>Reconteo: Top 10 / Bottom 10 por varianza</h3>
+      <div class="actions">
+        <button id="btnExportRecount" class="secondary small">Exportar reconteos</button>
+        <button id="btnExportCross" class="secondary small">Exportar cruce completo</button>
+      </div></div>
+    <div class="grid2">
+      <div class="table-wrapper"><table id="topTable"></table></div>
+      <div class="table-wrapper"><table id="bottomTable"></table></div>
+    </div>
+  </div>
+
+  <!-- ===== Notas editables + correo ===== -->
+  <div class="grid2 notes-grid">
+    <div class="panel">
+      <div class="section-header"><h3>Notas del día <span id="notesDate"></span></h3></div>
+      <span class="hint">Un bullet por línea. Empieza la línea con "-" para sub-bullet. Lo calculado (avance, plantas, varianza) se agrega solo.</span>
+      <label>Párrafo de apertura<textarea id="n_opening" rows="3"></textarea></label>
+      <label>Current Status (adicional)<textarea id="n_status" rows="4"></textarea></label>
+      <label>Comentarios por planta (Planta=comentario, se agrega a su línea)<textarea id="n_plantNotes" rows="3" placeholder="Prosil=we anticipate finishing tomorrow"></textarea></label>
+      <label>Audits<textarea id="n_audits" rows="3"></textarea></label>
+      <label>Team Actions<textarea id="n_actions" rows="3"></textarea></label>
+      <label>Next steps (cierre)<textarea id="n_next" rows="3"></textarea></label>
+      <div id="customSections"></div>
+      <button id="btnAddSection" class="secondary small">+ Agregar sección</button>
+      <label>Cierre / reconocimientos (párrafos separados por línea en blanco)<textarea id="n_closing" rows="3"></textarea></label>
+      <div class="toggles">
+        <span class="hint">Incluir en el correo:</span>
+        <label class="chk"><input type="checkbox" id="t_pace" /> Ritmo vs meta</label>
+        <label class="chk"><input type="checkbox" id="t_plants" /> Avance por planta</label>
+        <label class="chk"><input type="checkbox" id="t_threshold" /> Regla de reconteo</label>
+        <label class="chk"><input type="checkbox" id="t_variance" /> Variance Snapshot</label>
+        <label class="chk"><input type="checkbox" id="t_adj" /> Ajustes del día</label>
+        <label class="chk"><input type="checkbox" id="t_disclaimer" /> Aviso de cifras preliminares</label>
+        <label class="chk"><input type="checkbox" id="t_top" /> Top/Bottom 5 en el correo</label>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="section-header"><h3>Correo generado</h3>
+        <div class="actions">
+          <button id="btnCopyRich">Copiar para Outlook</button>
+          <button id="btnEml" class="secondary">Borrador Outlook (.eml)</button>
+          <button id="btnMailto" class="secondary">Enviar correo</button>
+        </div></div>
+      <div class="hint" id="mailMeta"></div>
+      <div id="preview"></div>
+    </div>
+  </div>
+
+</div>
+<div id="toast" class="toast"></div>
+<script src="app.js"></script>
+</body>
+</html>

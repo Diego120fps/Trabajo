@@ -1,0 +1,36 @@
+# Brick Domo: Inventario físico - Reporte diario automático
+
+Cruza **inventario en sistema** contra **conteos (tags)** y, opcionalmente, **ajustes registrados**; calcula avance por planta, varianzas, reconteos y genera el correo diario de avance (o el de cierre) listo para enviar.
+
+## Montarlo en Domo
+1. Crea un brick nuevo (Domo Bricks → Blank) y pega `index.html`, `style.css` y `app.js` en sus pestañas.
+2. En el botón de datasets (esquina inferior izquierda) asigna **en este orden**:
+   1. Dataset de inventario (planta, ubicación, item, cantidad, costo).
+   2. Dataset de conteos (tag, planta, ubicación, item, cantidad contada, núm. de conteo, fecha).
+   3. *(Opcional)* Dataset de ajustes (planta, item, cantidad, importe, fecha, documento).
+3. Abre **Configuración**: las columnas se detectan solas; corrige las que falten (marcadas en rojo),
+   los divisores (JDE: cantidad ÷10000, costo ÷100 o ÷10000), la moneda, el tipo de cambio, el umbral de reconteo,
+   los nombres de planta (`1221=Plataforma`) y las metas por día (`2026-12-14=90`).
+4. Captura destinatarios, CC y asunto en la sección **Correo**.
+
+## Uso diario
+- Elige el día en **Reporte al día**. Todo se recalcula con los conteos hasta esa fecha.
+- Escribe las notas del día (apertura, auditorías, acciones, comentarios por planta) y agrega las secciones nuevas que necesites con **+ Agregar sección**.
+- Con las casillas de "Incluir en el correo" eliges qué bloques automáticos salen en el correo.
+- Para enviar:
+  - **Enviar correo**: copia el correo con formato y abre uno nuevo con Para/CC/Asunto; solo pega (Ctrl+V) y envía.
+  - **Borrador Outlook (.eml)**: descarga un borrador que Outlook abre listo para enviar.
+  - **Copiar para Outlook**: solo copia el correo con formato.
+- El último día cambia **Tipo** a "Cierre / resultados" para el correo de resultados (ajuste neto, exactitud, días del primer conteo).
+
+## Reglas del cálculo
+- Línea = planta + ubicación + item (la ubicación se puede quitar en Configuración).
+- Si un tag tiene varios conteos, se usa el de número más alto (el reconteo).
+- % de avance = líneas del sistema con al menos un conteo ÷ líneas del sistema (o por valor, si se configura).
+- Varianza = (contado − sistema) × costo unitario, en USD.
+- Reconteo = líneas con |varianza| ≥ umbral en MXN.
+- Exactitud neta = 1 − |varianza neta| ÷ valor en sistema de lo contado.
+- Ajuste neto (cierre) = ajustes registrados acumulados; si no hay dataset de ajustes, la varianza neta calculada.
+
+La configuración y las notas se guardan en el navegador de quien usa el brick. Usa **Exportar configuración y notas** para respaldarlas o pasarlas a otra persona.
+Fuera de Domo (abriendo `index.html` directo) aparece un modo de prueba para cargar los tres archivos como CSV.
