@@ -71,6 +71,7 @@ let fgValues = [];
 let demandRows = [];      // [{ FG, months: [60] }]
 let monthLabels = [];
 let loadedMonthLabels = [];
+let demandStats = null;
 
 let activeTab = "resumen";
 let filteredData = [];
@@ -170,9 +171,9 @@ function buildPivot(data) {
         }
 
         // UseQty por FG (máximo), guardado solo si existe
-        const fg = row[PIVOT_FIELD];
-        if (fg !== null && fg !== undefined && fg !== "") {
-            fgSet.add(String(fg));
+        const fg = normalizeItem(row[PIVOT_FIELD]);
+        if (fg) {
+            fgSet.add(fg);
             const qty = Number(row[VALUE_FIELD]) || 0;
             g._fg[fg] = Math.max(g._fg[fg] || 0, qty);
         }
@@ -212,7 +213,6 @@ function buildPivot(data) {
 // ==========================================
 
 function buildDemand(data) {
-    const seen = new Set();
     const monthly = new Map();    // FG -> Map(monthIndex -> qty)
     let minMonth = null;
     let maxMonth = null;
@@ -221,21 +221,42 @@ function buildDemand(data) {
     const today = new Date();
     const currentMonth = today.getFullYear() * 12 + today.getMonth();
 
-    for (const row of data) {
-        if (DEMAND_PLANT_FIELD && String(row[DEMAND_PLANT_FIELD] ?? "").trim() !== DEMAND_PLANT) continue;
+    const seenQty = new Map();
+    const stats = {
+        total: data.length, otherPlant: 0, noItem: 0, badDate: 0, past: 0,
+        duplicate: 0, duplicateOtherQty: 0, used: 0, badDateSample: null
+    };
 
-        const item = String(row[DEMAND_ITEM_FIELD] ?? "").trim();
+    for (const row of data) {
+        if (DEMAND_PLANT_FIELD && String(row[DEMAND_PLANT_FIELD] ?? "").trim() !== DEMAND_PLANT) {
+            stats.otherPlant++;
+            continue;
+        }
+
+        const item = normalizeItem(row[DEMAND_ITEM_FIELD]);
         const month = toMonthIndex(row[DEMAND_DATE_FIELD]);
-        if (!item || month === null || month < currentMonth) continue;
+        if (!item) { stats.noItem++; continue; }
+        if (month === null) {
+            stats.badDate++;
+            if (stats.badDateSample === null) stats.badDateSample = row[DEMAND_DATE_FIELD];
+            continue;
+        }
+        if (month < currentMonth) { stats.past++; continue; }
 
         // distinct por item + fecha (se queda la primera fila)
+        const qty = Number(row[DEMAND_QTY_FIELD]) || 0;
         const distinctKey = item + "||" + String(row[DEMAND_DATE_FIELD]);
-        if (seen.has(distinctKey)) continue;
-        seen.add(distinctKey);
+        if (seenQty.has(distinctKey)) {
+            if (seenQty.get(distinctKey) === qty) stats.duplicate++;
+            else stats.duplicateOtherQty++;
+            continue;
+        }
+        seenQty.set(distinctKey, qty);
+        stats.used++;
 
         if (!monthly.has(item)) monthly.set(item, new Map());
         const m = monthly.get(item);
-        m.set(month, (m.get(month) || 0) + (Number(row[DEMAND_QTY_FIELD]) || 0));
+        m.set(month, (m.get(month) || 0) + qty);
 
         if (minMonth === null || month < minMonth) minMonth = month;
         if (maxMonth === null || month > maxMonth) maxMonth = month;
@@ -258,18 +279,25 @@ function buildDemand(data) {
     monthLabels = [];
     for (let i = 0; i < HORIZON_MONTHS; i++) monthLabels.push(monthLabel(minMonth + i));
 
-    // Una fila por FG del BOM (igual que la tabla 1 del Excel)
-    demandRows = fgValues.map(fg => {
+    // Una fila por FG del BOM (igual que la tabla 1 del Excel), más los FG
+    // con demanda que no aparecen en el dataset de componentes
+    const bomSet = new Set(fgValues);
+    const allFg = [...new Set([...fgValues, ...monthly.keys()])].sort();
+
+    demandRows = allFg.map(fg => {
         const m = monthly.get(fg);
         const months = new Array(HORIZON_MONTHS);
         for (let i = 0; i < HORIZON_MONTHS; i++) {
             months[i] = m ? (m.get(minMonth + (i % cycle)) || 0) : 0;
         }
-        return { FG: fg, months };
+        return { FG: fg, inBom: bomSet.has(fg), hasDemand: !!m, months };
     });
 
-    const withoutBom = [...monthly.keys()].filter(fg => !fgValues.includes(fg)).length;
-    console.log("Meses cargados:", loadedMonthLabels, "FG con demanda sin BOM:", withoutBom);
+    stats.fgWithDemand = monthly.size;
+    stats.fgWithoutBom = [...monthly.keys()].filter(fg => !bomSet.has(fg)).length;
+    stats.bomFgWithoutDemand = fgValues.filter(fg => !monthly.has(fg)).length;
+    demandStats = stats;
+    console.log("Diagnóstico demanda:", stats);
 }
 
 
@@ -335,7 +363,11 @@ function componentColumns() {
 }
 
 function demandColumns() {
-    const cols = [{ label: "FG", get: r => r.FG }];
+    const cols = [
+        { label: "FG", get: r => r.FG },
+        { label: "En BOM", get: r => r.inBom ? "Sí" : "No" },
+        { label: "Con demanda", get: r => r.hasDemand ? "Sí" : "No" }
+    ];
     monthLabels.forEach((m, i) => cols.push({ label: m, get: r => r.months[i] }));
     return cols;
 }
@@ -349,7 +381,8 @@ function render() {
     const status = document.getElementById("statusMsg");
     status.textContent = monthLabels.length
         ? `${DEMAND_PLANT_FIELD ? `Planta ${DEMAND_PLANT} · ` : ""}Meses cargados: ${loadedMonthLabels.join(", ")} ` +
-          `(se repiten de ${monthLabels[0]} a ${monthLabels[monthLabels.length - 1]})`
+          `(se repiten de ${monthLabels[0]} a ${monthLabels[monthLabels.length - 1]})` +
+          (activeTab === "demanda" ? "\n" + demandDiagnostics() : "")
         : "";
 
     if (activeTab === "resumen") {
@@ -527,6 +560,30 @@ function toMonthIndex(value) {
 
     const d = new Date(s);
     return isNaN(d) ? null : d.getFullYear() * 12 + d.getMonth();
+}
+
+// Mismo item escrito igual en los dos datasets (JDE suele traer espacios)
+function normalizeItem(value) {
+    return String(value ?? "").trim().toUpperCase();
+}
+
+function demandDiagnostics() {
+    const d = demandStats;
+    if (!d) return "";
+    const parts = [
+        `Filas de demanda: ${d.total.toLocaleString()}`,
+        `usadas: ${d.used.toLocaleString()}`,
+        `meses anteriores: ${d.past.toLocaleString()}`,
+        `duplicadas (mismo item, fecha y cantidad): ${d.duplicate.toLocaleString()}`,
+        `misma fecha con otra cantidad (descartadas): ${d.duplicateOtherQty.toLocaleString()}`
+    ];
+    if (d.otherPlant) parts.push(`otra planta: ${d.otherPlant.toLocaleString()}`);
+    if (d.noItem) parts.push(`sin item: ${d.noItem.toLocaleString()}`);
+    if (d.badDate) parts.push(`fecha no reconocida: ${d.badDate.toLocaleString()} (ej. "${d.badDateSample}")`);
+    return parts.join(" · ") +
+        `\nFG con demanda: ${d.fgWithDemand.toLocaleString()} · ` +
+        `con demanda pero sin BOM: ${d.fgWithoutBom.toLocaleString()} · ` +
+        `en BOM sin demanda: ${d.bomFgWithoutDemand.toLocaleString()}`;
 }
 
 function monthLabel(index) {
