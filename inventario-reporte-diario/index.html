@@ -1,0 +1,504 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Inventario físico · Reporte diario</title>
+<style>
+  :root{
+    --bg:#f6f7f9; --card:#fff; --ink:#1d2430; --muted:#667085; --line:#e4e7ec;
+    --accent:#2563eb; --good:#15803d; --bad:#b42318; --warn:#b54708; --target:#98a2b3;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+  header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding:14px 22px;background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+  header h1{font-size:18px;margin:0}
+  header .sub{color:var(--muted);font-size:12px}
+  .toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+  button,select,input,textarea{font:inherit}
+  button{border:1px solid var(--line);background:#fff;border-radius:8px;padding:6px 12px;cursor:pointer}
+  button:hover{border-color:#c5cad3}
+  button.primary{background:var(--accent);color:#fff;border-color:var(--accent)}
+  button.danger{color:var(--bad)}
+  main{display:grid;grid-template-columns:minmax(380px,1fr) minmax(420px,1.1fr);gap:18px;padding:18px 22px;max-width:1500px;margin:0 auto}
+  @media(max-width:1000px){main{grid-template-columns:1fr}}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:16px}
+  .card h2{font-size:15px;margin:0 0 12px}
+  .card h3{font-size:13px;margin:14px 0 8px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+  label{display:block;font-size:12px;color:var(--muted);margin-bottom:3px}
+  input,select,textarea{width:100%;border:1px solid var(--line);border-radius:8px;padding:6px 8px;background:#fff;color:var(--ink)}
+  textarea{min-height:70px;resize:vertical}
+  .row{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));margin-bottom:10px}
+  .hint{font-size:12px;color:var(--muted);margin:2px 0 8px}
+  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:16px}
+  .kpi{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+  .kpi .k{font-size:12px;color:var(--muted)}
+  .kpi .v{font-size:24px;font-weight:650;margin-top:2px;font-variant-numeric:tabular-nums}
+  .kpi .d{font-size:12px;color:var(--muted)}
+  .good{color:var(--good)} .bad{color:var(--bad)} .warn{color:var(--warn)}
+  table.plants{width:100%;border-collapse:collapse}
+  table.plants th{font-size:12px;color:var(--muted);text-align:left;font-weight:500;padding:4px}
+  table.plants td{padding:3px 4px;vertical-align:top}
+  table.plants td.num{width:80px}
+  .bars .bar{display:grid;grid-template-columns:130px 1fr 54px;align-items:center;gap:8px;margin:6px 0}
+  .bars .track{height:12px;background:#eef0f3;border-radius:6px;overflow:hidden}
+  .bars .fill{height:100%;background:var(--accent);border-radius:6px}
+  .bars .fill.done{background:var(--good)}
+  .bars .lbl{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .bars .pct{text-align:right;font-variant-numeric:tabular-nums;font-size:13px}
+  .tabs{display:flex;gap:4px;flex-wrap:wrap}
+  .tabs button{border-radius:999px;padding:4px 12px}
+  .tabs button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+  #preview{border:1px solid var(--line);border-radius:10px;padding:16px 18px;background:#fff;font-family:Calibri,Arial,sans-serif;font-size:14.5px}
+  #preview ul{margin:4px 0 10px;padding-left:22px} #preview ul ul{list-style:circle}
+  #preview p{margin:0 0 10px}
+  #preview .disc{font-style:italic;font-weight:600}
+  .legend{display:flex;gap:14px;font-size:12px;color:var(--muted);margin-top:6px}
+  .legend i{display:inline-block;width:14px;height:3px;vertical-align:middle;margin-right:5px}
+  .toast{position:fixed;bottom:18px;right:18px;background:var(--ink);color:#fff;padding:8px 14px;border-radius:8px;opacity:0;transition:.2s;pointer-events:none}
+  .toast.show{opacity:1}
+  .hide{display:none!important}
+  @media print{header,.editor,.noprint{display:none!important}main{display:block}.card{border:none}}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1 id="projTitle">Inventario físico · Reporte diario</h1>
+    <div class="sub">Captura los avances del día y el correo de cierre se genera solo.</div>
+  </div>
+  <div class="toolbar">
+    <div class="tabs" id="dayTabs"></div>
+    <button id="addDay" class="primary">+ Nuevo día</button>
+    <button id="dupDay" title="Crea el siguiente día copiando plantas y textos del día actual">Duplicar día</button>
+    <button id="delDay" class="danger">Eliminar día</button>
+    <button id="exportJson">Exportar</button>
+    <label style="margin:0"><input type="file" id="importJson" accept="application/json" class="hide"><span class="noprint" style="cursor:pointer;border:1px solid var(--line);border-radius:8px;padding:6px 12px;display:inline-block;background:#fff;color:var(--ink);font-size:14px">Importar</span></label>
+  </div>
+</header>
+
+<main>
+  <!-- ======== EDITOR ======== -->
+  <section class="editor">
+    <div class="card">
+      <h2>Proyecto</h2>
+      <div class="row">
+        <div><label>Nombre del inventario</label><input id="p_title"></div>
+        <div><label>Saludo</label><input id="p_greeting"></div>
+        <div><label>Firma (opcional)</label><input id="p_signature"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Día <span id="dayNum"></span></h2>
+      <div class="row">
+        <div><label>Fecha</label><input type="date" id="d_date"></div>
+        <div><label>Tipo de reporte</label>
+          <select id="d_type"><option value="progress">Avance diario</option><option value="final">Cierre / resultados</option></select></div>
+      </div>
+      <div class="row prog">
+        <div><label>Meta del día (%)</label><input type="number" step="0.1" id="d_target"></div>
+        <div><label>Avance real (%)</label><input type="number" step="0.1" id="d_actual"></div>
+        <div><label>Ritmo</label>
+          <select id="d_pace"><option value="auto">Automático</option><option value="ahead">Adelantados</option><option value="ontrack">En tiempo</option><option value="behind">Atrasados</option></select></div>
+      </div>
+
+      <label>Párrafo de apertura</label>
+      <textarea id="d_opening"></textarea>
+      <div class="hint prog">Si el ritmo va atrás de la meta se agrega automáticamente la frase “Today's pace was slower…”.</div>
+
+      <div class="prog">
+        <h3>Avance por planta / área</h3>
+        <table class="plants">
+          <thead><tr><th>Planta / área</th><th>% completo</th><th>Comentario</th><th>Cierre esperado</th><th></th></tr></thead>
+          <tbody id="plantRows"></tbody>
+        </table>
+        <button id="addPlant" style="margin-top:6px">+ Agregar planta</button>
+        <div class="hint">100% → “X has been fully completed.” · Si el % va vacío solo se usa el comentario.</div>
+
+        <h3>Current Status (bullets adicionales)</h3>
+        <textarea id="d_status"></textarea>
+        <div class="hint">Un bullet por línea. Empieza la línea con “-” para hacer sub-bullet.</div>
+
+        <h3>Audits</h3>
+        <textarea id="d_audits"></textarea>
+
+        <h3>Team Actions</h3>
+        <textarea id="d_actions"></textarea>
+
+        <h3>Variance Snapshot</h3>
+        <div class="row">
+          <div><label>P/Ns var. positiva</label><input type="number" id="v_posCount"></div>
+          <div><label>Var. positiva (USD M)</label><input type="number" step="0.01" id="v_posAmt"></div>
+          <div><label>P/Ns var. negativa</label><input type="number" id="v_negCount"></div>
+          <div><label>Var. negativa (USD M)</label><input type="number" step="0.01" id="v_negAmt"></div>
+        </div>
+        <div class="row">
+          <div><label>Umbral reconteo MXN</label><input type="number" id="v_thrMXN"></div>
+          <div><label>Umbral reconteo USD</label><input type="number" id="v_thrUSD"></div>
+          <div><label>% inventario en reconteo</label><input type="number" step="0.1" id="v_flagged"></div>
+        </div>
+        <label style="display:flex;gap:6px;align-items:center;color:var(--ink)"><input type="checkbox" id="v_disclaimer" style="width:auto"> Incluir aviso de cifras preliminares</label>
+      </div>
+
+      <div class="fin">
+        <h3>Resultados</h3>
+        <div class="row">
+          <div><label>Ajuste neto (USD M)</label><input type="number" step="0.01" id="r_net"></div>
+          <div><label>Dirección</label><select id="r_dir"><option>Favorable</option><option>Unfavorable</option></select></div>
+          <div><label>Exactitud neta (%)</label><input type="number" step="0.1" id="r_acc"></div>
+          <div><label>Exactitud previa (%)</label><input type="number" step="0.1" id="r_prevAcc"></div>
+          <div><label>Días 1er conteo</label><input type="number" id="r_days"></div>
+        </div>
+        <h3>Results (bullets adicionales)</h3>
+        <textarea id="r_extra"></textarea>
+        <h3>Next Steps</h3>
+        <textarea id="r_next"></textarea>
+      </div>
+
+      <h3>Cierre / reconocimientos (párrafos)</h3>
+      <textarea id="d_closing"></textarea>
+      <div class="hint">Separa párrafos con una línea en blanco.</div>
+    </div>
+  </section>
+
+  <!-- ======== DASHBOARD + REPORTE ======== -->
+  <section>
+    <div class="kpis" id="kpis"></div>
+
+    <div class="card">
+      <h2>Avance por planta · Día <span class="dayNum2"></span></h2>
+      <div class="bars" id="bars"></div>
+    </div>
+
+    <div class="card">
+      <h2>Avance acumulado vs meta</h2>
+      <svg id="trend" width="100%" height="200" role="img" aria-label="Avance real contra meta por día"></svg>
+      <div class="legend"><span><i style="background:var(--accent)"></i>Real</span><span><i style="background:var(--target);height:0;border-top:2px dashed var(--target)"></i>Meta</span></div>
+    </div>
+
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+        <h2 style="margin:0">Reporte generado</h2>
+        <div class="toolbar noprint">
+          <button class="primary" id="copyRich">Copiar para Outlook</button>
+          <button id="copyText">Copiar texto</button>
+          <button id="printBtn">Imprimir / PDF</button>
+        </div>
+      </div>
+      <div id="preview"></div>
+    </div>
+  </section>
+</main>
+<div class="toast" id="toast"></div>
+
+<script>
+const KEY = 'inventario-reporte-diario-v1';
+
+/* ---------- Datos de ejemplo (Días 1–3) ---------- */
+const SAMPLE = {
+  project:{title:'Physical Inventory · Calle 26', greeting:'Team,', signature:''},
+  current:2,
+  days:[
+    {date:'2026-12-12', type:'progress', target:40, actual:null, pace:'ahead',
+     opening:'Inventory count is progressing, but financial reconciliation remains highly variable and not yet directional. Variance drivers are under review, and I expect us to see large swings the following days.',
+     plants:[
+       {name:'Production', pct:null, note:'~10% pending, counted but not yet entered', eta:''},
+       {name:'Plataforma', pct:null, note:'~5% pending', eta:''},
+       {name:'Prosil', pct:null, note:'~6% pending', eta:''}],
+     status:'The primary constraint remains with tag management, printing, fixing, and pasting in the pallets. However as mentioned we are ahead of our schedule.',
+     audits:'Today we completed the MX External audit. No major issues were identified; in fact, the auditors commended our process improvements. This company has been auditing GoRhino for many years, making the positive feedback especially noteworthy. They will be auditing Prosil on Tuesday.\nOn Monday we will have the Deloitte Audit.',
+     actions:'The team has been diligently preparing for the physical inventory over the past month, often working extended hours, including days exceeding 12 hours and multiple weekends. To allow the team adequate rest and ensure safety and accuracy, we have decided to pause inventory activities tomorrow (Sunday) and resume on Monday. At this point, we anticipate completing the inventory by Tuesday or Wednesday and resuming operations on Wednesday or Thursday. Please note that the original plan was to restart production on Monday, December 22.',
+     variance:{posCount:null,posAmt:null,negCount:null,negAmt:null,thrMXN:null,thrUSD:null,flagged:null,disclaimer:false},
+     results:{net:null,dir:'Favorable',acc:null,prevAcc:null,days:null,extra:'',next:''},
+     closing:''},
+    {date:'2026-12-14', type:'progress', target:90, actual:83.4, pace:'auto',
+     opening:'Inventory count is progressing, but financial reconciliation remains highly variable and not yet directional. Variance drivers are under review, and I expect us to see swings tomorrow.',
+     plants:[
+       {name:'Plataforma', pct:100, note:'', eta:''},
+       {name:'Prosil', pct:85, note:'', eta:'tomorrow'},
+       {name:'GDO', pct:null, note:'GDO has been counted; however, tag input will be finalized tomorrow, with completion expected by midday', eta:''},
+       {name:'C26 Racks', pct:72, note:'three locations have less than 50% counted, the other 20 are each more than 60% complete', eta:'tomorrow'}],
+     status:'Today from 8:00 am to 3:00 pm we had the Deloitte audit. Support was given by Noemi, Benjamin and me. The report is attached and here is the summary of their report out:\n- Inventory was well-organized, making counting easier.\n- Defective or obsolete items were clearly identified in a separate area.\n- The audit team selected 10 items from the company’s inventory list and 10 items from the floor for recounting.\n- Counts matched the company’s physical counts, but discrepancies were noted when compared to the pre-count list (due to it being preliminary).\n- Two additional items were checked because initial selections showed zero quantity.\n- Auditors provided highly positive feedback, stating: “This was a very, very good audit”\nInternet connectivity issues at Prosil caused delays in completing the inventory process.',
+     audits:'',
+     actions:'The team has the goal of completing the counts tomorrow.\nSecond counts have begun where feasible.\nRecounts will be prioritized using a Bottom 10 / Top 10 approach.',
+     variance:{posCount:246,posAmt:2.9,negCount:249,negAmt:2.7,thrMXN:40000,thrUSD:2179,flagged:12,disclaimer:true},
+     results:{net:null,dir:'Favorable',acc:null,prevAcc:null,days:null,extra:'',next:''},
+     closing:''},
+    {date:'2026-12-15', type:'final', target:100, actual:100, pace:'auto',
+     opening:'Calle 26 is officially back in production, and we’ve started ramping up normal operations ahead of schedule. Originally, we planned to resume on 12/22, but thanks to outstanding execution, we’ve gained two extra production days—boosting throughput significantly.',
+     plants:[], status:'', audits:'', actions:'',
+     variance:{posCount:null,posAmt:null,negCount:null,negAmt:null,thrMXN:null,thrUSD:null,flagged:null,disclaimer:false},
+     results:{net:1.2,dir:'Favorable',acc:96,prevAcc:85,days:5,extra:'',
+       next:'The team has identified 20+ lessons learned from this PI so far. C26 will be sharing them with C2, CDI, Laredo and Plataforma. Additionally, an official After Action Review is scheduled for early next week.\nThe team has identified over 15 improvement ideas to ensure inventory remains clean and accurate. While overall accuracy improved significantly—up {deltaAcc} percentage points from {prevAcc}% in January to {acc}% in December—our biggest opportunity lies in location accuracy. The team is fully committed to driving improvements in this area.'},
+     closing:'This achievement reflects over a month of intense planning and incredible teamwork. It’s inspiring to see every area—MCL, IT, Production, Finance, EHS, HR, Engineering, Quality, Maintenance—fully engaged in the process.\n\nThis successful inventory would not have been possible without Noemi’s exceptional leadership, unwavering ownership, and relentless drive to win. Her ability to push through challenges, keep the team aligned, and maintain a winning spirit set the tone for the entire process. Noemi demonstrated what true accountability looks like—leading by example, inspiring collaboration across all areas, and ensuring that every detail was executed flawlessly. This achievement is a direct reflection of her commitment and determination.\n\nThis is a big win for all of us. Thank you for proving what’s possible when we work together. Let’s keep raising the bar!'}
+  ]
+};
+
+const blankDay = () => ({date:new Date().toISOString().slice(0,10), type:'progress', target:null, actual:null, pace:'auto',
+  opening:'Inventory count is progressing, but financial reconciliation remains highly variable and not yet directional. Variance drivers are under review, and I expect us to see swings tomorrow.',
+  plants:[], status:'', audits:'', actions:'',
+  variance:{posCount:null,posAmt:null,negCount:null,negAmt:null,thrMXN:null,thrUSD:null,flagged:null,disclaimer:true},
+  results:{net:null,dir:'Favorable',acc:null,prevAcc:null,days:null,extra:'',next:''}, closing:''});
+
+let S;
+try { S = JSON.parse(localStorage.getItem(KEY)) || structuredClone(SAMPLE); } catch { S = structuredClone(SAMPLE); }
+const save = () => localStorage.setItem(KEY, JSON.stringify(S));
+const day = () => S.days[S.current];
+const $ = id => document.getElementById(id);
+const num = v => (v === '' || v === null || v === undefined || isNaN(+v)) ? null : +v;
+const has = v => v !== null && v !== undefined && v !== '';
+const fmt = (n, d=1) => has(n) ? (+n).toLocaleString('en-US',{maximumFractionDigits:d}) : '';
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+/* ---------- Generación del reporte ---------- */
+function lines(txt){ // -> [{text, sub:[...]}]
+  const out = [];
+  (txt||'').split('\n').map(l=>l.trim()).filter(Boolean).forEach(l=>{
+    if (/^[-–•o]\s/.test(l) && out.length) out[out.length-1].sub.push(l.replace(/^[-–•o]\s+/,''));
+    else out.push({text:l.replace(/^[-–•]\s+/,''), sub:[]});
+  });
+  return out;
+}
+function paceOf(d){
+  if (d.pace !== 'auto') return d.pace;
+  if (!has(d.actual) || !has(d.target)) return null;
+  const diff = d.actual - d.target;
+  return diff >= 1 ? 'ahead' : diff <= -1 ? 'behind' : 'ontrack';
+}
+function plantLine(p){
+  const name = p.name || 'Area';
+  if (has(p.pct) && +p.pct >= 100) return `${name} has been fully completed.`;
+  if (!has(p.pct)) return p.note ? (p.note.toLowerCase().startsWith(name.toLowerCase()) ? cap(p.note) : `${name}: ${p.note}`) + dot(p.note) : '';
+  let s = `${name} is currently ${fmt(p.pct)}% complete`;
+  if (p.note) s += ` (${p.note})`;
+  if (p.eta) s += `, and we anticipate finishing ${p.eta}`;
+  return s + '.';
+}
+const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+const dot = s => /[.!?”"]$/.test(s.trim()) ? '' : '.';
+
+function buildSections(){
+  const d = day(), P = S.project, secs = [];
+  const paras = [];
+  let opening = d.opening || '';
+  const pace = paceOf(d);
+  if (d.type === 'progress' && pace === 'behind' && has(d.actual) && has(d.target))
+    opening += ` Today’s pace was slower than planned; we expected to finish the day at ${fmt(d.target)}% but we are at ${fmt(d.actual,2)}%.`;
+  if (opening.trim()) paras.push(opening.trim());
+
+  if (d.type === 'progress'){
+    const status = [];
+    if (pace === 'ahead') status.push({text:`As of this evening, we are ahead of schedule, having exceeded our original ${fmt(d.target)}% milestone target${has(d.actual)?` (currently at ${fmt(d.actual,2)}%)`:''}.`, sub:[]});
+    else if (pace === 'ontrack') status.push({text:`As of this evening, we are on track with our ${fmt(d.target)}% milestone target${has(d.actual)?` (currently at ${fmt(d.actual,2)}%)`:''}.`, sub:[]});
+    const done = d.plants.filter(p=>has(p.pct) && +p.pct>=100);
+    const pendNoPct = d.plants.filter(p=>!has(p.pct));
+    const rest = d.plants.filter(p=>has(p.pct) && +p.pct<100);
+    // Solo pendientes sin % (estilo Día 1) → un bullet resumido
+    if (pendNoPct.length && !done.length && !rest.length && pendNoPct.every(p=>/pending/i.test(p.note))) {
+      status.push({text:`The main pending areas are ${joinList(pendNoPct.map(p=>`${p.name} (${p.note.replace(/\s*pending/i,'').trim() || 'pending'})`))}.`, sub:[]});
+    } else {
+      d.plants.forEach(p=>{ const t = plantLine(p); if (t) status.push({text:t, sub:[]}); });
+    }
+    const extra = lines(d.status);
+    secs.push({title:'Current Status', items:[...extra.filter((_,i)=>i < firstPlainIdx(extra)), ...status, ...extra.filter((_,i)=>i >= firstPlainIdx(extra))]});
+    if (lines(d.actions).length || has(d.variance.thrMXN) || has(d.variance.flagged)){
+      const acts = lines(d.actions);
+      const v = d.variance;
+      if (has(v.thrMXN) || has(v.thrUSD)){
+        let t = `Any count showing a variance of ${[has(v.thrMXN)?fmt(v.thrMXN,0)+' MXN':'', has(v.thrUSD)?'$'+fmt(v.thrUSD,0)+' USD':''].filter(Boolean).join(' or ')} will be flagged for recount.`;
+        if (has(v.flagged)) t += ` Right now about ${fmt(v.flagged)}% of the inventory is flagged for recount.`;
+        acts.push({text:t, sub:[]});
+      }
+      secs.push({title:'Team Actions', items:acts});
+    }
+    if (lines(d.audits).length) secs.push({title:'Audits', items:lines(d.audits)});
+    const v = d.variance;
+    if (has(v.posAmt) || has(v.negAmt)){
+      const items = [];
+      if (has(v.posAmt)) items.push({text:`Positive Variance: ${has(v.posCount)?fmt(v.posCount,0)+' P/Ns currently flagged for recount are':'Currently'} contributing to a $${fmt(v.posAmt,2)}M favorable variance.`, sub:[]});
+      if (has(v.negAmt)) items.push({text:`Negative Variance: ${has(v.negCount)?fmt(v.negCount,0)+' P/Ns are':'Currently'} contributing to a $${fmt(v.negAmt,2)}M unfavorable variance.`, sub:[]});
+      if (has(v.posAmt) && has(v.negAmt)){
+        const net = v.posAmt - v.negAmt;
+        items.push({text:`Net (preliminary): $${fmt(Math.abs(net),2)}M ${net>=0?'favorable':'unfavorable'}.`, sub:[]});
+      }
+      secs.push({title:'Variance Snapshot', note: v.disclaimer ? '***These figures are preliminary and subject to significant fluctuation as recounts are completed, and data integrity improves. We anticipate continued volatility in these values throughout the day tomorrow due to ongoing resolution of entry and count discrepancies***' : '', items});
+    }
+  } else {
+    const r = d.results, items = [];
+    if (has(r.net)) items.push({text:`Net Adjustment: $${fmt(r.net,2)}M ${r.dir}`, sub:[]});
+    if (has(r.acc)) items.push({text:`Overall Accuracy (Net): ${fmt(r.acc)}%`, sub:[]});
+    if (has(r.days)) items.push({text:`Completion Time (First Count): ${fmt(r.days,0)} days.`, sub:[]});
+    items.push(...lines(r.extra));
+    if (items.length) secs.push({title:'Initial Results', items});
+    const vars = {acc:fmt(r.acc), prevAcc:fmt(r.prevAcc), deltaAcc: (has(r.acc)&&has(r.prevAcc)) ? fmt(r.acc-r.prevAcc) : ''};
+    const nx = lines((r.next||'').replace(/\{(\w+)\}/g,(m,k)=>vars[k] ?? m));
+    if (nx.length) secs.push({title:'Next steps', items:nx});
+  }
+  const closing = (d.closing||'').split(/\n\s*\n/).map(s=>s.trim()).filter(Boolean);
+  return {greeting:P.greeting, paras, secs, closing, signature:P.signature};
+}
+// Los bullets que tienen sub-bullets (p.ej. resumen de auditoría) van antes que las plantas
+function firstPlainIdx(arr){ let i=0; while(i<arr.length && arr[i].sub.length) i++; return i; }
+function joinList(a){ return a.length<2 ? a.join('') : a.slice(0,-1).join(', ') + ', and ' + a[a.length-1]; }
+
+function toHTML(r){
+  const li = it => `<li>${esc(it.text)}${it.sub.length?`<ul>${it.sub.map(s=>`<li>${esc(s)}</li>`).join('')}</ul>`:''}</li>`;
+  let h = `<p>${esc(r.greeting)}</p>`;
+  r.paras.forEach(p=> h += `<p>${esc(p)}</p>`);
+  r.secs.forEach(s=>{
+    h += `<p><b><u>${esc(s.title)}</u></b></p>`;
+    if (s.note) h += `<p class="disc"><i><b>${esc(s.note)}</b></i></p>`;
+    h += `<ul>${s.items.map(li).join('')}</ul>`;
+  });
+  r.closing.forEach(p=> h += `<p>${esc(p)}</p>`);
+  if (r.signature) h += `<p>${esc(r.signature)}</p>`;
+  return h;
+}
+function toText(r){
+  let t = r.greeting + '\n\n' + r.paras.join('\n\n') + '\n\n';
+  r.secs.forEach(s=>{
+    t += s.title + '\n';
+    if (s.note) t += s.note + '\n';
+    s.items.forEach(it=>{ t += '•\t' + it.text + '\n'; it.sub.forEach(x=> t += '\to\t' + x + '\n'); });
+    t += '\n';
+  });
+  t += r.closing.join('\n\n');
+  if (r.signature) t += '\n\n' + r.signature;
+  return t.trim() + '\n';
+}
+
+/* ---------- Dashboard ---------- */
+function renderKPIs(){
+  const d = day(), pace = paceOf(d), v = d.variance, r = d.results;
+  const k = [];
+  k.push(['Día', `${S.current+1} / ${S.days.length}`, d.date ? new Date(d.date+'T12:00').toLocaleDateString('es-MX',{weekday:'long',day:'numeric',month:'short'}) : '']);
+  if (d.type==='progress'){
+    k.push(['Avance real', has(d.actual)?fmt(d.actual,2)+'%':'—', has(d.target)?`Meta ${fmt(d.target)}%`:'Sin meta']);
+    const lbl = {ahead:['Adelantados','good'],ontrack:['En tiempo','good'],behind:['Atrasados','bad']}[pace];
+    k.push(['Ritmo', lbl?`<span class="${lbl[1]}">${lbl[0]}</span>`:'—', has(d.actual)&&has(d.target)?`${d.actual-d.target>=0?'+':''}${fmt(d.actual-d.target,2)} pts vs meta`:'']);
+    const withPct = d.plants.filter(p=>has(p.pct));
+    k.push(['Plantas cerradas', `${d.plants.filter(p=>+p.pct>=100).length} / ${d.plants.length}`, withPct.length?`Promedio ${fmt(withPct.reduce((a,p)=>a+ +p.pct,0)/withPct.length)}%`:'']);
+    if (has(v.posAmt)||has(v.negAmt)){
+      const net = (v.posAmt||0)-(v.negAmt||0);
+      k.push(['Varianza neta prelim.', `<span class="${net>=0?'good':'bad'}">$${fmt(Math.abs(net),2)}M</span>`, `+$${fmt(v.posAmt||0,2)}M / −$${fmt(v.negAmt||0,2)}M`]);
+    }
+    if (has(v.flagged)) k.push(['En reconteo', fmt(v.flagged)+'%', has(v.posCount)||has(v.negCount)?`${fmt((v.posCount||0)+(v.negCount||0),0)} P/Ns`:'']);
+  } else {
+    if (has(r.net)) k.push(['Ajuste neto', `<span class="${r.dir==='Favorable'?'good':'bad'}">$${fmt(r.net,2)}M</span>`, r.dir]);
+    if (has(r.acc)) k.push(['Exactitud neta', fmt(r.acc)+'%', has(r.prevAcc)?`+${fmt(r.acc-r.prevAcc)} pts vs ${fmt(r.prevAcc)}%`:'']);
+    if (has(r.days)) k.push(['Días 1er conteo', fmt(r.days,0), '']);
+  }
+  $('kpis').innerHTML = k.map(([a,b,c])=>`<div class="kpi"><div class="k">${a}</div><div class="v">${b}</div><div class="d">${c}</div></div>`).join('');
+}
+function renderBars(){
+  const d = day();
+  document.querySelector('.dayNum2').textContent = S.current+1;
+  const ps = d.plants.filter(p=>p.name);
+  $('bars').parentElement.classList.toggle('hide', !ps.length);
+  $('bars').innerHTML = ps.map(p=>{
+    const pct = has(p.pct)?Math.min(+p.pct,100):null;
+    return `<div class="bar"><div class="lbl" title="${esc(p.name)}">${esc(p.name)}</div>
+      <div class="track">${pct!==null?`<div class="fill ${pct>=100?'done':''}" style="width:${pct}%"></div>`:''}</div>
+      <div class="pct">${pct!==null?fmt(pct)+'%':'—'}</div></div>`;
+  }).join('');
+}
+function renderTrend(){
+  const svg = $('trend'), W = svg.clientWidth || 500, H = 200, m = {l:36,r:12,t:12,b:26};
+  const pts = S.days.map((d,i)=>({i, a:num(d.actual), t:num(d.target)}));
+  const x = i => m.l + (S.days.length<2 ? (W-m.l-m.r)/2 : i*(W-m.l-m.r)/(S.days.length-1));
+  const y = v => m.t + (100-v)*(H-m.t-m.b)/100;
+  let g = '';
+  [0,25,50,75,100].forEach(v=> g += `<line x1="${m.l}" x2="${W-m.r}" y1="${y(v)}" y2="${y(v)}" stroke="#eef0f3"/><text x="${m.l-6}" y="${y(v)+4}" font-size="11" text-anchor="end" fill="#667085">${v}%</text>`);
+  S.days.forEach((d,i)=> g += `<text x="${x(i)}" y="${H-8}" font-size="11" text-anchor="middle" fill="${i===S.current?'#1d2430':'#667085'}" font-weight="${i===S.current?600:400}">Día ${i+1}</text>`);
+  const path = (key,col,dash) => { const p = pts.filter(q=>q[key]!==null); if(!p.length) return '';
+    return `<polyline fill="none" stroke="${col}" stroke-width="2" ${dash?'stroke-dasharray="5 4"':''} points="${p.map(q=>`${x(q.i)},${y(q[key])}`).join(' ')}"/>` +
+      p.map(q=>`<circle cx="${x(q.i)}" cy="${y(q[key])}" r="3.5" fill="${col}"><title>Día ${q.i+1}: ${fmt(q[key],2)}%</title></circle>`).join(''); };
+  g += path('t','#98a2b3',true) + path('a','#2563eb',false);
+  svg.innerHTML = g;
+}
+
+/* ---------- Editor ---------- */
+const FIELDS = {d_date:'date', d_type:'type', d_target:'target', d_actual:'actual', d_pace:'pace', d_opening:'opening', d_status:'status', d_audits:'audits', d_actions:'actions', d_closing:'closing'};
+const VFIELDS = {v_posCount:'posCount', v_posAmt:'posAmt', v_negCount:'negCount', v_negAmt:'negAmt', v_thrMXN:'thrMXN', v_thrUSD:'thrUSD', v_flagged:'flagged'};
+const RFIELDS = {r_net:'net', r_dir:'dir', r_acc:'acc', r_prevAcc:'prevAcc', r_days:'days', r_extra:'extra', r_next:'next'};
+const NUMERIC = new Set(['target','actual','posCount','posAmt','negCount','negAmt','thrMXN','thrUSD','flagged','net','acc','prevAcc','days']);
+const val = (k, v) => NUMERIC.has(k) ? num(v) : v;
+
+function loadForm(){
+  const d = day();
+  $('p_title').value = S.project.title; $('p_greeting').value = S.project.greeting; $('p_signature').value = S.project.signature||'';
+  $('projTitle').textContent = (S.project.title||'Inventario físico') + ' · Reporte diario';
+  $('dayNum').textContent = S.current+1;
+  for (const [id,k] of Object.entries(FIELDS)) $(id).value = d[k] ?? '';
+  for (const [id,k] of Object.entries(VFIELDS)) $(id).value = d.variance[k] ?? '';
+  for (const [id,k] of Object.entries(RFIELDS)) $(id).value = d.results[k] ?? '';
+  $('v_disclaimer').checked = !!d.variance.disclaimer;
+  renderPlants(); toggleType(); renderTabs();
+}
+function toggleType(){
+  const fin = day().type === 'final';
+  document.querySelectorAll('.prog').forEach(e=>e.classList.toggle('hide', fin));
+  document.querySelectorAll('.fin').forEach(e=>e.classList.toggle('hide', !fin));
+}
+function renderPlants(){
+  $('plantRows').innerHTML = day().plants.map((p,i)=>`<tr>
+    <td><input data-i="${i}" data-k="name" value="${esc(p.name||'')}"></td>
+    <td class="num"><input type="number" step="0.1" data-i="${i}" data-k="pct" value="${p.pct ?? ''}"></td>
+    <td><input data-i="${i}" data-k="note" value="${esc(p.note||'')}" placeholder="opcional"></td>
+    <td><input data-i="${i}" data-k="eta" value="${esc(p.eta||'')}" placeholder="tomorrow, by midday…"></td>
+    <td><button data-del="${i}" title="Quitar">✕</button></td></tr>`).join('');
+}
+function renderTabs(){
+  $('dayTabs').innerHTML = S.days.map((d,i)=>`<button class="${i===S.current?'on':''}" data-day="${i}">Día ${i+1}${d.type==='final'?' ✓':''}</button>`).join('');
+}
+function refresh(){ save(); renderKPIs(); renderBars(); renderTrend(); $('preview').innerHTML = toHTML(buildSections()); }
+
+document.addEventListener('input', e=>{
+  const t = e.target, d = day();
+  if (t.id in FIELDS){ d[FIELDS[t.id]] = val(FIELDS[t.id], t.value); if (t.id==='d_type'){ toggleType(); renderTabs(); } }
+  else if (t.id in VFIELDS) d.variance[VFIELDS[t.id]] = val(VFIELDS[t.id], t.value);
+  else if (t.id in RFIELDS) d.results[RFIELDS[t.id]] = val(RFIELDS[t.id], t.value);
+  else if (t.id==='v_disclaimer') d.variance.disclaimer = t.checked;
+  else if (t.id.startsWith('p_')){ S.project[t.id.slice(2)] = t.value; $('projTitle').textContent = (S.project.title||'Inventario físico') + ' · Reporte diario'; }
+  else if (t.dataset.k){ const p = d.plants[+t.dataset.i]; p[t.dataset.k] = t.dataset.k==='pct' ? num(t.value) : t.value; }
+  else return;
+  refresh();
+});
+document.addEventListener('change', e=>{ if (e.target.tagName==='SELECT') e.target.dispatchEvent(new Event('input',{bubbles:true})); });
+document.addEventListener('click', e=>{
+  const t = e.target;
+  if (t.dataset.day){ S.current = +t.dataset.day; loadForm(); refresh(); }
+  if (t.dataset.del){ day().plants.splice(+t.dataset.del,1); renderPlants(); refresh(); }
+});
+$('addPlant').onclick = ()=>{ day().plants.push({name:'',pct:null,note:'',eta:''}); renderPlants(); refresh(); };
+$('addDay').onclick = ()=>{ const nd = blankDay(); nd.plants = day().plants.map(p=>({name:p.name,pct:p.pct,note:'',eta:''})); S.days.push(nd); S.current = S.days.length-1; loadForm(); refresh(); };
+$('dupDay').onclick = ()=>{ const nd = structuredClone(day()); const dt = new Date(nd.date+'T12:00'); dt.setDate(dt.getDate()+1); nd.date = dt.toISOString().slice(0,10); S.days.splice(S.current+1,0,nd); S.current++; loadForm(); refresh(); toast('Día duplicado: actualiza los números'); };
+$('delDay').onclick = ()=>{ if (S.days.length<2) return toast('Debe quedar al menos un día'); if (!confirm(`¿Eliminar el Día ${S.current+1}?`)) return; S.days.splice(S.current,1); S.current = Math.max(0,S.current-1); loadForm(); refresh(); };
+
+$('copyRich').onclick = async ()=>{
+  const r = buildSections(), html = `<div style="font-family:Calibri,Arial,sans-serif;font-size:11pt">${toHTML(r)}</div>`;
+  try { await navigator.clipboard.write([new ClipboardItem({'text/html':new Blob([html],{type:'text/html'}),'text/plain':new Blob([toText(r)],{type:'text/plain'})})]); toast('Copiado con formato. Pégalo en Outlook.'); }
+  catch { fallbackCopy(toText(r)); }
+};
+$('copyText').onclick = ()=> navigator.clipboard.writeText(toText(buildSections())).then(()=>toast('Texto copiado')).catch(()=>fallbackCopy(toText(buildSections())));
+$('printBtn').onclick = ()=> window.print();
+function fallbackCopy(t){ const a = document.createElement('textarea'); a.value = t; document.body.appendChild(a); a.select(); document.execCommand('copy'); a.remove(); toast('Texto copiado'); }
+
+$('exportJson').onclick = ()=>{
+  const b = new Blob([JSON.stringify(S,null,2)],{type:'application/json'}), a = document.createElement('a');
+  a.href = URL.createObjectURL(b); a.download = `inventario-${new Date().toISOString().slice(0,10)}.json`; a.click();
+};
+$('importJson').onchange = async e=>{
+  const f = e.target.files[0]; if (!f) return;
+  try { const j = JSON.parse(await f.text()); if (!Array.isArray(j.days)) throw 0; S = j; S.current = Math.min(S.current||0, S.days.length-1); loadForm(); refresh(); toast('Datos importados'); }
+  catch { toast('Archivo no válido'); }
+  e.target.value = '';
+};
+function toast(m){ const t = $('toast'); t.textContent = m; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(()=>t.classList.remove('show'), 2200); }
+window.addEventListener('resize', renderTrend);
+
+loadForm(); refresh();
+</script>
+</body>
+</html>
