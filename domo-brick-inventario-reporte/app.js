@@ -43,7 +43,7 @@ var SOURCES = {
       { k: 'tag', label: 'Tag / Marbete', re: /tag|marbete|etiqueta|ticket/i },
       { k: 'countNo', label: 'Núm. de conteo (1, 2, 3…)', re: /count.?(no|num|#)|num.*conteo|recount|reconteo|pass/i },
       { k: 'date', label: 'Fecha del conteo', re: /count.?date|date|fecha|dia|day/i },
-      { k: 'cost', label: 'Costo (si el item no está en inventario)', re: /cost|costo/i }
+      { k: 'cost', label: 'Costo unitario', re: /unit.?cost|cost|costo/i }
     ]
   },
   adj: {
@@ -53,7 +53,7 @@ var SOURCES = {
       { k: 'loc', label: 'Ubicación', re: /locn|^loc|ubic|location|rack|bin/i },
       { k: 'item', label: 'Item / P/N', req: true, re: /litm|item|part|^pn$|p\/n|sku|material|numero.?parte/i },
       { k: 'qty', label: 'Cantidad ajustada', req: true, re: /trqt|qty|quantity|cant/i },
-      { k: 'amount', label: 'Importe del ajuste', re: /paid|amount|importe|monto|valor|value|cost/i },
+      { k: 'amount', label: 'Importe del ajuste (total de la línea)', re: /paid|amount|importe|monto|valor|value|cost/i },
       { k: 'date', label: 'Fecha del ajuste', req: true, re: /date.?order.?trans|trdj|date|fecha/i },
       { k: 'docType', label: 'Tipo de documento', re: /document.?type|doc.?type|dct/i },
       { k: 'doc', label: 'Documento', re: /^(?!.*type).*(doc|folio|batch)/i }
@@ -63,18 +63,25 @@ var SOURCES = {
 
 var DEFAULT_CFG = {
   // Columnas conocidas de los datasets de JDE en Domo (se pueden cambiar en Configuración)
+  // '' = "ninguno" a propósito (no se autodetecta).
   map: {
-    inv: { plant: 'ILOC_BRANCH_PLANT' },
-    cnt: { plant: 'CCD_Business_Unit', date: 'CCD_Count_Date' },
-    adj: { plant: 'IL_BUSINESS_UNIT', date: 'IL_DATE_ORDER_TRANSACTION', docType: 'IL_DOCUMENT_TYPE' }
+    inv: { plant: 'ILOC_BRANCH_PLANT', loc: 'ILOC_LOCATION', item: 'ITEM_NUMBER_SECOND', desc: 'ITEM_DESC',
+      qty: 'ILOC_QTY_ON_HAND', cost: 'ILOC_COST_ON_HAND' },
+    cnt: { plant: 'CCD_Business_Unit', loc: 'CCD_Location', item: 'CCD_Second_Item_Number', qty: 'CCD_Total_Prim_Qty_on_Hand',
+      tag: '', countNo: '', date: 'CCD_Count_Date', cost: 'CCD_Unit_Cost' },
+    adj: { plant: 'IL_BUSINESS_UNIT', loc: 'IL_LOCATION', item: 'IL_ITEM_NUMBER_SECOND', qty: 'IL_QTY_AVAILABLE',
+      amount: 'IL_AMOUNT_EXTENDED_COST_PRICE', date: 'IL_DATE_ORDER_TRANSACTION', docType: 'IL_DOCUMENT_TYPE',
+      doc: 'IL_DOCUMENT_VOUCHER_INVOICE_ETC' }
   },
   // Filtros que se mandan a Domo en cada consulta
-  buCodes: '1221, 2200',   // Business Units / Branch Plant del inventario
-  piStart: '',             // Inicio del inventario físico (vacío = solo el día del reporte)
+  buCodes: '2200',          // Business Units / Branch Plant del inventario
+  piStart: '2026-12-16',   // Inicio del inventario físico (vacío = solo el día del reporte)
   adjDocType: 'PI',        // Tipo de documento de los ajustes
   useLoc: true,
   invQtyDiv: 1, invCostDiv: 1, cntQtyDiv: 1, adjQtyDiv: 1, adjAmtDiv: 1,
-  costType: 'unit', currency: 'USD', fx: 18.36, thrMXN: 40000,
+  // costType aplica al costo de INVENTARIO: 'total' = valor total de la línea (ILOC_COST_ON_HAND).
+  // En conteos el costo siempre es unitario (CCD_Unit_Cost) y en ajustes el importe es el total de la línea.
+  costType: 'total', currency: 'USD', fx: 19.6598, thrMXN: 40000,
   progressBasis: 'lines',
   prevAcc: null, prevAccLabel: 'January',
   plantNames: '1221=Plataforma\n2200=AMP', targets: '',
@@ -266,6 +273,7 @@ function autoMap(key) {
   var m = cfg.map[key] || (cfg.map[key] = {});
   var used = {};
   SOURCES[key].fields.forEach(function (f) {
+    if (m[f.k] === '') return; // "ninguno" elegido a propósito
     if (m[f.k] && cols.indexOf(m[f.k]) >= 0) { used[m[f.k]] = true; return; }
     var hit = cols.filter(function (c) { return !used[c] && f.re.test(c); })[0];
     m[f.k] = hit || '';
@@ -368,6 +376,7 @@ function recompute() {
     l.cntQty += r.qty;
     l.tags++;
     l.maxCountNo = Math.max(l.maxCountNo, r.countNo);
+    // Conteos traen costo UNITARIO: se usa cuando la línea de inventario no tiene costo (existencia 0 o item fuera de sistema)
     if (!l.unitCost) l.unitCost = r.cost || costByItem[r.item] || 0;
   });
 
