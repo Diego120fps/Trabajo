@@ -52,18 +52,18 @@ button.secondary {
   max-height: calc(100vh - 80px);
 }
 
-#pivotTable {
+.data-table {
   border-collapse: collapse;
   white-space: nowrap;
 }
 
-#pivotTable th,
-#pivotTable td {
+.data-table th,
+.data-table td {
   padding: 4px 8px;
   border: 1px solid #e4e4e4;
 }
 
-#pivotTable th {
+.data-table th {
   position: sticky;
   top: 0;
   background: #f4f4f4;
@@ -71,10 +71,60 @@ button.secondary {
   z-index: 1;
 }
 
-#pivotTable td.numeric {
+.data-table td.numeric {
   text-align: right;
 }
 
-#pivotTable tbody tr:nth-child(even) {
+.data-table tbody tr:nth-child(even) {
   background: #fafafa;
+}
+
+.tabs {
+  display: flex;
+  gap: 4px;
+}
+
+.tab {
+  background: #ffffff;
+}
+
+.tab.active {
+  background: #99ccee;
+}
+
+.status-msg {
+  color: #4d4d4d;
+}
+
+.data-table td.neg {
+  color: #c0392b;
+}
+
+.data-table tr.subtotal td {
+  font-weight: 600;
+  background: #f4f4f4;
+}
+
+.data-table tr.total td {
+  font-weight: 700;
+  border-top: 2px solid #c9c9c9;
+}
+
+.data-table td.indent {
+  padding-left: 22px;
+}
+
+.summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+  gap: 24px;
+  align-items: start;
+}
+
+.summary-grid h4 {
+  margin: 0 0 6px;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: #4d4d4d;
 }

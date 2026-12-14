@@ -3,16 +3,23 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Pivote Componente - FG</title>
+  <title>CTB - Corto por componente</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
   <div class="brick-container">
 
     <div class="toolbar">
-      <input type="text" id="searchBox" placeholder="Buscar componente..." />
+      <div class="tabs">
+        <button class="tab active" data-tab="resumen">Resumen</button>
+        <button class="tab" data-tab="componentes">Componentes</button>
+        <button class="tab" data-tab="demanda">Demanda</button>
+      </div>
+      <input type="text" id="searchBox" placeholder="Buscar componente / FG..." />
       <button id="exportButton" class="secondary">Exportar CSV</button>
     </div>
+
+    <div id="statusMsg" class="status-msg"></div>
 
     <div id="tableContainer" class="table-wrapper"></div>
 
