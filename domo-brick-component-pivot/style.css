@@ -116,12 +116,23 @@ button.secondary {
   padding-left: 22px;
 }
 
+/* Las 4 pivotes en una fila: cada una toma el ancho de su tabla y,
+   si no caben, la fila se desplaza de lado en vez de encimarse */
 .summary-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(260px, 1fr));
-  gap: 16px;
-  align-items: start;
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 20px;
+  align-items: flex-start;
   overflow-x: auto;
+  padding-bottom: 8px;
+}
+
+.summary-card {
+  flex: 0 0 auto;
+  padding: 10px 12px;
+  border: 1px solid #e4e4e4;
+  border-radius: 6px;
+  background: #ffffff;
 }
 
 .section-header {
