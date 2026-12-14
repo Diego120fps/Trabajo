@@ -28,7 +28,8 @@ const AVG_FIELDS = ["Average"];                          // se toma el promedio
 
 // Opcionales: si el dataset no los trae, Family queda "#N/A" y $$PO_usd en 0
 const FAMILY_FIELD = "Family";
-const PO_USD_FIELD = "$$PO_usd";
+const PO_USD_SOURCE_FIELD = "PO_COST_USD";   // columna del dataset
+const PO_USD_FIELD = "$$PO_usd";             // nombre con el que se muestra
 
 const ON_HAND_FIELD = "ON_HAND";
 const ON_HAND_COST_FIELD = "ON_HAND_COST";
@@ -96,7 +97,7 @@ async function loadData() {
         if (DEMAND_PLANT_FIELD) demandFields.push(DEMAND_PLANT_FIELD);
 
         const [componentData, demandData] = await Promise.all([
-            fetchDataset(datasets[0], [...componentFields, FAMILY_FIELD, PO_USD_FIELD]),
+            fetchDataset(datasets[0], [...componentFields, FAMILY_FIELD, PO_USD_SOURCE_FIELD]),
             fetchDataset(datasets[1], demandFields)
         ]);
 
@@ -164,7 +165,7 @@ function buildPivot(data) {
             MAX_FIELDS.forEach(f => g[f] = null);
             AVG_FIELDS.forEach(f => g[f] = null);
             g.Family = row[FAMILY_FIELD] || "#N/A";
-            g[PO_USD_FIELD] = toNumber(row[PO_USD_FIELD]) || 0;
+            g[PO_USD_FIELD] = toNumber(row[PO_USD_SOURCE_FIELD]) || 0;
             grouped.set(key, g);
         }
 
@@ -216,12 +217,16 @@ function buildDemand(data) {
     let minMonth = null;
     let maxMonth = null;
 
+    // Solo demanda del mes actual en adelante
+    const today = new Date();
+    const currentMonth = today.getFullYear() * 12 + today.getMonth();
+
     for (const row of data) {
         if (DEMAND_PLANT_FIELD && String(row[DEMAND_PLANT_FIELD] ?? "").trim() !== DEMAND_PLANT) continue;
 
         const item = String(row[DEMAND_ITEM_FIELD] ?? "").trim();
         const month = toMonthIndex(row[DEMAND_DATE_FIELD]);
-        if (!item || month === null) continue;
+        if (!item || month === null || month < currentMonth) continue;
 
         // distinct por item + fecha (se queda la primera fila)
         const distinctKey = item + "||" + String(row[DEMAND_DATE_FIELD]);
@@ -240,7 +245,7 @@ function buildDemand(data) {
         throw new Error(
             DEMAND_PLANT_FIELD
                 ? `No hay demanda para la planta ${DEMAND_PLANT}. Revisa DEMAND_PLANT_FIELD y DEMAND_DATE_FIELD.`
-                : `No hay demanda con fecha válida. Revisa DEMAND_DATE_FIELD.`
+                : `No hay demanda del mes actual (${monthLabel(currentMonth)}) en adelante. Revisa DEMAND_DATE_FIELD.`
         );
     }
 
