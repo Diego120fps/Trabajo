@@ -38,10 +38,13 @@ const TIPO_CAMBIO = 18.52;
 
 // ---- datasets[1]: demanda ----
 
-const DEMAND_ITEM_FIELD = "ITEM_NUMBER";    // FG
-const DEMAND_DATE_FIELD = "REQUEST_DATE";   // fecha de la demanda
-const DEMAND_QTY_FIELD = "QUANTITY";        // cantidad
-const DEMAND_PLANT_FIELD = "BRANCH";        // planta
+const DEMAND_ITEM_FIELD = "CPWF_ORDER_ITEM_NUMBER_SECOND";   // FG
+const DEMAND_DATE_FIELD = "Date";                            // fecha de la demanda
+const DEMAND_QTY_FIELD = "Qty_Demanda";                      // cantidad
+
+// Filtro de planta: pon aquí el nombre de la columna de planta del dataset
+// de demanda. Vacío = no se filtra (el dataset ya viene solo con la 2200).
+const DEMAND_PLANT_FIELD = "";
 const DEMAND_PLANT = "2200";
 
 // Fechas con "/" se leen como dd/mm/yyyy ("MDY" para mm/dd/yyyy)
@@ -89,7 +92,8 @@ async function loadData() {
         }
 
         const componentFields = [...ROW_FIELDS, PIVOT_FIELD, VALUE_FIELD];
-        const demandFields = [DEMAND_ITEM_FIELD, DEMAND_DATE_FIELD, DEMAND_QTY_FIELD, DEMAND_PLANT_FIELD];
+        const demandFields = [DEMAND_ITEM_FIELD, DEMAND_DATE_FIELD, DEMAND_QTY_FIELD];
+        if (DEMAND_PLANT_FIELD) demandFields.push(DEMAND_PLANT_FIELD);
 
         const [componentData, demandData] = await Promise.all([
             fetchDataset(datasets[0], [...componentFields, FAMILY_FIELD, PO_USD_FIELD]),
@@ -213,7 +217,7 @@ function buildDemand(data) {
     let maxMonth = null;
 
     for (const row of data) {
-        if (String(row[DEMAND_PLANT_FIELD] ?? "").trim() !== DEMAND_PLANT) continue;
+        if (DEMAND_PLANT_FIELD && String(row[DEMAND_PLANT_FIELD] ?? "").trim() !== DEMAND_PLANT) continue;
 
         const item = String(row[DEMAND_ITEM_FIELD] ?? "").trim();
         const month = toMonthIndex(row[DEMAND_DATE_FIELD]);
@@ -234,7 +238,9 @@ function buildDemand(data) {
 
     if (minMonth === null) {
         throw new Error(
-            `No hay demanda para la planta ${DEMAND_PLANT}. Revisa DEMAND_PLANT_FIELD y DEMAND_DATE_FIELD.`
+            DEMAND_PLANT_FIELD
+                ? `No hay demanda para la planta ${DEMAND_PLANT}. Revisa DEMAND_PLANT_FIELD y DEMAND_DATE_FIELD.`
+                : `No hay demanda con fecha válida. Revisa DEMAND_DATE_FIELD.`
         );
     }
 
@@ -337,7 +343,7 @@ function demandColumns() {
 function render() {
     const status = document.getElementById("statusMsg");
     status.textContent = monthLabels.length
-        ? `Planta ${DEMAND_PLANT} · meses cargados: ${loadedMonthLabels.join(", ")} ` +
+        ? `${DEMAND_PLANT_FIELD ? `Planta ${DEMAND_PLANT} · ` : ""}Meses cargados: ${loadedMonthLabels.join(", ")} ` +
           `(se repiten de ${monthLabels[0]} a ${monthLabels[monthLabels.length - 1]})`
         : "";
 
