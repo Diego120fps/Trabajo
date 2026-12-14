@@ -116,15 +116,19 @@ button.secondary {
   padding-left: 22px;
 }
 
-/* Las 4 pivotes en una fila: cada una toma el ancho de su tabla y,
-   si no caben, la fila se desplaza de lado en vez de encimarse */
+/* Resumen en dos renglones; cada pivote toma el ancho de su tabla y,
+   si no caben lado a lado, baja en lugar de encimarse */
 .summary-grid {
   display: flex;
-  flex-wrap: nowrap;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.summary-row {
+  display: flex;
+  flex-wrap: wrap;
   gap: 20px;
   align-items: flex-start;
-  overflow-x: auto;
-  padding-bottom: 8px;
 }
 
 .summary-card {

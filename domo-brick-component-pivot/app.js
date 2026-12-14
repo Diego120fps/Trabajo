@@ -520,7 +520,9 @@ function renderSummary() {
     };
 
     document.getElementById("tableContainer").innerHTML =
+        // Renglón 1: pivotes por bucket · Renglón 2: Bucket/Family y Family/Bucket
         '<div class="summary-grid">' +
+        '<div class="summary-row">' +
         flat("Componentes por bucket", s.byBucket, [
             { label: "Count of Bucket", get: n => formatValue(n.count) }
         ]) +
@@ -528,8 +530,11 @@ function renderSummary() {
             { label: "Sum of COST_OH_USD", get: n => money(n.cost) },
             { label: "Sum of $$PO_usd", get: n => money(n.po) }
         ]) +
+        "</div>" +
+        '<div class="summary-row">' +
         nested("Bucket / Family", "Bucket", s.byBucketFamily, sortBuckets, sortFamilies) +
         nested("Family / Bucket", "Family", s.byFamilyBucket, sortFamilies, sortBuckets) +
+        "</div>" +
         "</div>";
 }
 
