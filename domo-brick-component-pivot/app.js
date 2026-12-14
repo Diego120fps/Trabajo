@@ -73,7 +73,8 @@ let monthLabels = [];
 let loadedMonthLabels = [];
 let demandStats = null;
 
-let activeTab = "resumen";
+let activeTab = "componentes";
+let filteredComponents = [];   // componentes filtrados por la búsqueda (para las pivotes)
 let filteredData = [];
 let visibleRows = PAGE_SIZE;
 
@@ -112,6 +113,7 @@ async function loadData() {
         computeShortage();
 
         filteredData = pivotData;
+        filteredComponents = pivotData;
         render();
 
     } catch (error) {
@@ -385,9 +387,9 @@ function render() {
           (activeTab === "demanda" ? "\n" + demandDiagnostics() : "")
         : "";
 
-    if (activeTab === "resumen") {
-        renderSummary();
-    } else if (activeTab === "componentes") {
+    renderSummary();
+
+    if (activeTab === "componentes") {
         renderTable(componentColumns(), "componentes");
     } else {
         renderTable(demandColumns(), "FG");
@@ -480,11 +482,11 @@ const sortFamilies = keys => [...keys].sort((a, b) =>
     (a === "#N/A") - (b === "#N/A") || String(a).localeCompare(String(b)));
 
 function renderSummary() {
-    const s = buildSummaries(filteredData);
+    const s = buildSummaries(filteredComponents);
     const money = v => formatValue(v);
 
     const flat = (title, map, valueCols) => {
-        const parts = [`<div><h4>${title}</h4><table class="data-table"><thead><tr><th>Bucket</th>`];
+        const parts = [`<div class="summary-card"><h4>${title}</h4><table class="data-table"><thead><tr><th>Bucket</th>`];
         valueCols.forEach(c => parts.push(`<th>${c.label}</th>`));
         parts.push("</tr></thead><tbody>");
         sortBuckets(map.keys()).forEach(k => {
@@ -500,7 +502,7 @@ function renderSummary() {
     };
 
     const nested = (title, firstLabel, map, sortOuter, sortInner) => {
-        const parts = [`<div><h4>${title}</h4><table class="data-table"><thead><tr>` +
+        const parts = [`<div class="summary-card"><h4>${title}</h4><table class="data-table"><thead><tr>` +
             `<th>${firstLabel}</th><th>Sum of COST_OH_USD</th><th>Sum of $$PO_usd</th></tr></thead><tbody>`];
         sortOuter(map.keys()).forEach(k => {
             const n = map.get(k);
@@ -517,8 +519,7 @@ function renderSummary() {
         return parts.join("");
     };
 
-    document.getElementById("tableContainer").innerHTML =
-        '<div class="summary-grid">' +
+    document.getElementById("summaryContainer").innerHTML =
         flat("Componentes por bucket", s.byBucket, [
             { label: "Count of Bucket", get: n => formatValue(n.count) }
         ]) +
@@ -527,8 +528,7 @@ function renderSummary() {
             { label: "Sum of $$PO_usd", get: n => money(n.po) }
         ]) +
         nested("Bucket / Family", "Bucket", s.byBucketFamily, sortBuckets, sortFamilies) +
-        nested("Family / Bucket", "Family", s.byFamilyBucket, sortFamilies, sortBuckets) +
-        "</div>";
+        nested("Family / Bucket", "Family", s.byFamilyBucket, sortFamilies, sortBuckets);
 }
 
 
@@ -621,12 +621,12 @@ function escapeHtml(s) {
 // EXPORT CSV (desde los datos, no desde la tabla)
 // ==========================================
 
-function exportToCSV() {
+function exportToCSV(what) {
     const q = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
     const lines = [];
 
-    if (activeTab === "resumen") {
-        const s = buildSummaries(filteredData);
+    if (what === "resumen") {
+        const s = buildSummaries(filteredComponents);
         lines.push(["Bucket", "Count of Bucket", "Sum of COST_OH_USD", "Sum of $$PO_usd"].map(q).join(",") + "\r\n");
         sortBuckets(s.byBucket.keys()).forEach(k => {
             const n = s.byBucket.get(k);
@@ -660,7 +660,7 @@ function exportToCSV() {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `CTB_${activeTab}_` + new Date().toISOString().slice(0, 10) + ".csv";
+    link.download = `CTB_${what}_` + new Date().toISOString().slice(0, 10) + ".csv";
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -675,23 +675,22 @@ function exportToCSV() {
 function applySearch() {
     const search = document.getElementById("searchBox").value.toLowerCase().trim();
 
-    if (activeTab === "demanda") {
-        filteredData = !search
-            ? demandRows
-            : demandRows.filter(r => r.FG.toLowerCase().includes(search));
-    } else {
-        filteredData = !search
-            ? pivotData
-            : pivotData.filter(row =>
-                ROW_FIELDS.some(f => String(row[f] ?? "").toLowerCase().includes(search)) ||
-                String(row.Family).toLowerCase().includes(search)
-              );
-    }
+    filteredComponents = !search
+        ? pivotData
+        : pivotData.filter(row =>
+            ROW_FIELDS.some(f => String(row[f] ?? "").toLowerCase().includes(search)) ||
+            String(row.Family).toLowerCase().includes(search)
+          );
+
+    filteredData = activeTab === "demanda"
+        ? (!search ? demandRows : demandRows.filter(r => r.FG.toLowerCase().includes(search)))
+        : filteredComponents;
     visibleRows = PAGE_SIZE;
     render();
 }
 
-document.getElementById("exportButton").addEventListener("click", exportToCSV);
+document.getElementById("exportButton").addEventListener("click", () => exportToCSV(activeTab));
+document.getElementById("exportSummaryButton").addEventListener("click", () => exportToCSV("resumen"));
 
 document.querySelectorAll(".tab").forEach(btn => {
     btn.addEventListener("click", () => {

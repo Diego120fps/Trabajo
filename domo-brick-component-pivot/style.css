@@ -16,6 +16,7 @@ body {
   flex-direction: column;
   gap: 12px;
   height: 100%;
+  overflow-y: auto;
 }
 
 .toolbar {
@@ -117,9 +118,30 @@ button.secondary {
 
 .summary-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
-  gap: 24px;
+  grid-template-columns: repeat(4, minmax(260px, 1fr));
+  gap: 16px;
   align-items: start;
+  overflow-x: auto;
+}
+
+.summary-card {
+  max-height: 340px;
+  overflow: auto;
+}
+
+.section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.section-header h3 {
+  margin: 0;
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: #4d4d4d;
 }
 
 .summary-grid h4 {
