@@ -73,7 +73,7 @@ let monthLabels = [];
 let loadedMonthLabels = [];
 let demandStats = null;
 
-let activeTab = "componentes";
+let activeTab = "resumen";
 let filteredComponents = [];   // componentes filtrados por la búsqueda (para las pivotes)
 let filteredData = [];
 let visibleRows = PAGE_SIZE;
@@ -387,9 +387,9 @@ function render() {
           (activeTab === "demanda" ? "\n" + demandDiagnostics() : "")
         : "";
 
-    renderSummary();
-
-    if (activeTab === "componentes") {
+    if (activeTab === "resumen") {
+        renderSummary();
+    } else if (activeTab === "componentes") {
         renderTable(componentColumns(), "componentes");
     } else {
         renderTable(demandColumns(), "FG");
@@ -519,7 +519,8 @@ function renderSummary() {
         return parts.join("");
     };
 
-    document.getElementById("summaryContainer").innerHTML =
+    document.getElementById("tableContainer").innerHTML =
+        '<div class="summary-grid">' +
         flat("Componentes por bucket", s.byBucket, [
             { label: "Count of Bucket", get: n => formatValue(n.count) }
         ]) +
@@ -528,7 +529,8 @@ function renderSummary() {
             { label: "Sum of $$PO_usd", get: n => money(n.po) }
         ]) +
         nested("Bucket / Family", "Bucket", s.byBucketFamily, sortBuckets, sortFamilies) +
-        nested("Family / Bucket", "Family", s.byFamilyBucket, sortFamilies, sortBuckets);
+        nested("Family / Bucket", "Family", s.byFamilyBucket, sortFamilies, sortBuckets) +
+        "</div>";
 }
 
 
@@ -627,21 +629,41 @@ function exportToCSV(what) {
 
     if (what === "resumen") {
         const s = buildSummaries(filteredComponents);
-        lines.push(["Bucket", "Count of Bucket", "Sum of COST_OH_USD", "Sum of $$PO_usd"].map(q).join(",") + "\r\n");
+        const line = values => lines.push(values.map(q).join(",") + "\r\n");
+
+        line(["Componentes por bucket"]);
+        line(["Bucket", "Count of Bucket"]);
+        sortBuckets(s.byBucket.keys()).forEach(k => line([k, s.byBucket.get(k).count]));
+        line(["Grand Total", s.total.count]);
+        line([]);
+
+        line(["Costo por bucket"]);
+        line(["Bucket", "Sum of COST_OH_USD", "Sum of $$PO_usd"]);
         sortBuckets(s.byBucket.keys()).forEach(k => {
             const n = s.byBucket.get(k);
-            lines.push([k, n.count, n.cost, n.po].map(q).join(",") + "\r\n");
+            line([k, n.cost, n.po]);
         });
-        lines.push(["Grand Total", s.total.count, s.total.cost, s.total.po].map(q).join(",") + "\r\n\r\n");
+        line(["Grand Total", s.total.cost, s.total.po]);
+        line([]);
 
-        lines.push(["Bucket", "Family", "Sum of COST_OH_USD", "Sum of $$PO_usd"].map(q).join(",") + "\r\n");
-        sortBuckets(s.byBucketFamily.keys()).forEach(k => {
-            const n = s.byBucketFamily.get(k);
-            sortFamilies(n.children.keys()).forEach(ck => {
-                const c = n.children.get(ck);
-                lines.push([k, ck, c.cost, c.po].map(q).join(",") + "\r\n");
+        // Pivotes anidadas: fila de subtotal por grupo y luego su detalle
+        const nested = (title, outerLabel, innerLabel, map, sortOuter, sortInner) => {
+            line([title]);
+            line([outerLabel, innerLabel, "Sum of COST_OH_USD", "Sum of $$PO_usd"]);
+            sortOuter(map.keys()).forEach(k => {
+                const n = map.get(k);
+                line([k, "Total " + k, n.cost, n.po]);
+                sortInner(n.children.keys()).forEach(ck => {
+                    const c = n.children.get(ck);
+                    line([k, ck, c.cost, c.po]);
+                });
             });
-        });
+            line(["Grand Total", "", s.total.cost, s.total.po]);
+            line([]);
+        };
+
+        nested("Bucket / Family", "Bucket", "Family", s.byBucketFamily, sortBuckets, sortFamilies);
+        nested("Family / Bucket", "Family", "Bucket", s.byFamilyBucket, sortFamilies, sortBuckets);
     } else {
         const cols = activeTab === "componentes" ? componentColumns() : demandColumns();
         if (!filteredData.length) {
@@ -690,7 +712,6 @@ function applySearch() {
 }
 
 document.getElementById("exportButton").addEventListener("click", () => exportToCSV(activeTab));
-document.getElementById("exportSummaryButton").addEventListener("click", () => exportToCSV("resumen"));
 
 document.querySelectorAll(".tab").forEach(btn => {
     btn.addEventListener("click", () => {

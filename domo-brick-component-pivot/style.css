@@ -124,11 +124,6 @@ button.secondary {
   overflow-x: auto;
 }
 
-.summary-card {
-  max-height: 340px;
-  overflow: auto;
-}
-
 .section-header {
   display: flex;
   align-items: center;
