@@ -16,8 +16,8 @@
       <div id="statusMsg" class="hint">Cargando...</div>
     </div>
     <div class="actions">
-      <label class="inline">Reporte al día
-        <select id="asOfSelect"></select>
+      <label class="inline">Día del reporte
+        <input type="date" id="asOfDate" />
       </label>
       <label class="inline">Tipo
         <select id="reportType">
@@ -41,6 +41,13 @@
   <!-- ===== Configuración ===== -->
   <div id="configPanel" class="panel hidden">
     <div class="cfg-grid">
+      <div>
+        <h3>Filtros de Domo</h3>
+        <label>Business Units / Branch Plant (separados por coma)<input type="text" id="cfg_buCodes" placeholder="1221, 2200" /></label>
+        <label>Inicio del inventario físico<input type="date" id="cfg_piStart" /></label>
+        <span class="hint">Conteos y ajustes se leen de esta fecha al día del reporte. Vacío = solo el día del reporte (el avance sería solo de ese día).</span>
+        <label>Tipo de documento de ajustes<input type="text" id="cfg_adjDocType" placeholder="PI" /></label>
+      </div>
       <div>
         <h3>1. Inventario (sistema)</h3>
         <div id="mapInv" class="map"></div>

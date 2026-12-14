@@ -25,49 +25,59 @@ var SOURCES = {
   inv: {
     label: 'Inventario', idx: 0, required: true,
     fields: [
-      { k: 'plant', label: 'Planta / Branch', req: true, re: /plant|planta|branch|mcu|sitio|site|almacen|warehouse/i },
+      { k: 'plant', label: 'Planta / Branch', req: true, re: /business.?unit|plant|planta|branch|mcu|sitio|site|almacen|warehouse/i },
       { k: 'loc', label: 'Ubicación', re: /locn|^loc|ubic|location|rack|bin/i },
       { k: 'item', label: 'Item / P/N', req: true, re: /litm|item|part|^pn$|p\/n|sku|material|numero.?parte/i },
       { k: 'desc', label: 'Descripción', re: /desc|dsc/i },
-      { k: 'qty', label: 'Cantidad en sistema', req: true, re: /pqoh|onhand|on.?hand|exist|qty|cant|book|sistema/i },
+      { k: 'qty', label: 'Cantidad en sistema', req: true, re: /pqoh|on.?hand|exist|qty|quantity|cant|book|sistema/i },
       { k: 'cost', label: 'Costo', req: true, re: /uncs|cost|costo|valor|value|importe/i }
     ]
   },
   cnt: {
     label: 'Conteos', idx: 1, required: true,
     fields: [
-      { k: 'plant', label: 'Planta / Branch', req: true, re: /plant|planta|branch|mcu|sitio|site|almacen|warehouse/i },
+      { k: 'plant', label: 'Planta / Branch', req: true, re: /business.?unit|plant|planta|branch|mcu|sitio|site|almacen|warehouse/i },
       { k: 'loc', label: 'Ubicación', re: /locn|^loc|ubic|location|rack|bin/i },
       { k: 'item', label: 'Item / P/N', req: true, re: /litm|item|part|^pn$|p\/n|sku|material|numero.?parte/i },
-      { k: 'qty', label: 'Cantidad contada', req: true, re: /count.?qty|conteo|contad|counted|qty|cant/i },
+      { k: 'qty', label: 'Cantidad contada', req: true, re: /count.?qty|count.?quantity|conteo|contad|counted|qty|quantity|cant/i },
       { k: 'tag', label: 'Tag / Marbete', re: /tag|marbete|etiqueta|ticket/i },
       { k: 'countNo', label: 'Núm. de conteo (1, 2, 3…)', re: /count.?(no|num|#)|num.*conteo|recount|reconteo|pass/i },
-      { k: 'date', label: 'Fecha del conteo', re: /date|fecha|dia|day/i },
+      { k: 'date', label: 'Fecha del conteo', re: /count.?date|date|fecha|dia|day/i },
       { k: 'cost', label: 'Costo (si el item no está en inventario)', re: /cost|costo/i }
     ]
   },
   adj: {
     label: 'Ajustes', idx: 2, required: false,
     fields: [
-      { k: 'plant', label: 'Planta / Branch', req: true, re: /plant|planta|branch|mcu|sitio|site|almacen|warehouse/i },
+      { k: 'plant', label: 'Planta / Branch', req: true, re: /business.?unit|plant|planta|branch|mcu|sitio|site|almacen|warehouse/i },
       { k: 'loc', label: 'Ubicación', re: /locn|^loc|ubic|location|rack|bin/i },
       { k: 'item', label: 'Item / P/N', req: true, re: /litm|item|part|^pn$|p\/n|sku|material|numero.?parte/i },
-      { k: 'qty', label: 'Cantidad ajustada', req: true, re: /trqt|qty|cant/i },
+      { k: 'qty', label: 'Cantidad ajustada', req: true, re: /trqt|qty|quantity|cant/i },
       { k: 'amount', label: 'Importe del ajuste', re: /paid|amount|importe|monto|valor|value|cost/i },
-      { k: 'date', label: 'Fecha del ajuste', req: true, re: /trdj|date|fecha/i },
-      { k: 'doc', label: 'Documento', re: /doc|folio|batch/i }
+      { k: 'date', label: 'Fecha del ajuste', req: true, re: /date.?order.?trans|trdj|date|fecha/i },
+      { k: 'docType', label: 'Tipo de documento', re: /document.?type|doc.?type|dct/i },
+      { k: 'doc', label: 'Documento', re: /^(?!.*type).*(doc|folio|batch)/i }
     ]
   }
 };
 
 var DEFAULT_CFG = {
-  map: { inv: {}, cnt: {}, adj: {} },
+  // Columnas conocidas de los datasets de JDE en Domo (se pueden cambiar en Configuración)
+  map: {
+    inv: { plant: 'ILOC_BRANCH_PLANT' },
+    cnt: { plant: 'CCD_Business_Unit', date: 'CCD_Count_Date' },
+    adj: { plant: 'IL_BUSINESS_UNIT', date: 'IL_DATE_ORDER_TRANSACTION', docType: 'IL_DOCUMENT_TYPE' }
+  },
+  // Filtros que se mandan a Domo en cada consulta
+  buCodes: '1221, 2200',   // Business Units / Branch Plant del inventario
+  piStart: '',             // Inicio del inventario físico (vacío = solo el día del reporte)
+  adjDocType: 'PI',        // Tipo de documento de los ajustes
   useLoc: true,
   invQtyDiv: 1, invCostDiv: 1, cntQtyDiv: 1, adjQtyDiv: 1, adjAmtDiv: 1,
   costType: 'unit', currency: 'USD', fx: 18.36, thrMXN: 40000,
   progressBasis: 'lines',
   prevAcc: null, prevAccLabel: 'January',
-  plantNames: '', targets: '',
+  plantNames: '1221=Plataforma\n2200=AMP', targets: '',
   title: 'Physical Inventory',
   to: '', cc: '',
   subject: '{titulo} – Day {dia} Update ({fecha})',
@@ -89,7 +99,8 @@ var notesByDate = loadJSON(STORE_NOTES, {});
 var raw = { inv: [], cnt: [], adj: [] };
 var columns = { inv: [], cnt: [], adj: [] };
 var model = null;
-var asOf = null;
+var asOf = todayISO();
+var dateKind = { inv: 'iso', cnt: 'iso', adj: 'iso' }; // 'julian' (JDE CYYDDD) o 'iso'
 
 var $ = function (id) { return document.getElementById(id); };
 
@@ -102,7 +113,8 @@ function init() {
   $('btnApplyCfg').onclick = function () { readCfgForm(); saveCfg(); recompute(); toast('Configuración aplicada'); };
   $('btnExportCfg').onclick = exportCfg;
   $('importCfg').onchange = importCfg;
-  $('asOfSelect').onchange = function () { asOf = this.value; recompute(); };
+  $('asOfDate').value = asOf;
+  $('asOfDate').onchange = function () { if (!this.value) return; asOf = this.value; if (IN_DOMO) loadAll(); else recompute(); };
   $('reportType').onchange = function () { note().type = this.value; saveNotes(); renderNotes(); renderEmail(); };
   $('btnAddSection').onclick = function () { note().custom.push({ title: 'New section', body: '' }); saveNotes(); renderCustomSections(); renderEmail(); };
   $('btnCopyRich').onclick = copyRich;
@@ -135,6 +147,8 @@ function loadAll() {
     return domo.get('/data/v1/' + datasets[SOURCES[key].idx] + '?limit=1').then(function (rows) {
       columns[key] = rows && rows[0] ? Object.keys(rows[0]) : [];
       autoMap(key);
+      var dcol = cfg.map[key].date;
+      dateKind[key] = rows && rows[0] && dcol && /^\s*\d{5,6}\s*$/.test(String(rows[0][dcol])) ? 'julian' : 'iso';
     });
   })).then(function () {
     fillCfgForm();
@@ -149,7 +163,6 @@ function loadAll() {
     })).then(function () {
       setStatus('Datos cargados: ' + fmtInt(raw.inv.length) + ' líneas de inventario, ' + fmtInt(raw.cnt.length) + ' conteos' +
         (keys.indexOf('adj') >= 0 ? ', ' + fmtInt(raw.adj.length) + ' ajustes' : '') + ' · ' + new Date().toLocaleTimeString('es-MX'));
-      asOf = null;
       recompute();
     });
   }).catch(function (err) {
@@ -158,8 +171,51 @@ function loadAll() {
   });
 }
 
-// Trae todas las filas del dataset en páginas (solo las columnas mapeadas).
+// Filtros que se mandan a Domo por fuente (unidos con coma = AND):
+//   Inventario: ILOC_BRANCH_PLANT = cada BU
+//   Conteos:    CCD_Business_Unit = cada BU, CCD_Count_Date entre inicio y el día del reporte
+//   Ajustes:    IL_BUSINESS_UNIT = cada BU, IL_DOCUMENT_TYPE = 'PI',
+//               IL_DATE_ORDER_TRANSACTION entre inicio y el día del reporte
+// Se hace UNA consulta por BU con "=", porque "in (...)" no fue confiable en la Data API.
+function buildFilters(key, bu, withDates) {
+  var m = cfg.map[key];
+  var parts = [];
+  if (bu && m.plant) parts.push(eqFilter(m.plant, bu));
+  if (key === 'adj' && m.docType && cfg.adjDocType) parts.push(eqFilter(m.docType, cfg.adjDocType));
+  if (withDates && key !== 'inv' && m.date) {
+    var from = startDate();
+    if (dateKind[key] === 'julian') {
+      parts.push(m.date + '>=' + isoToJulian(from));
+      parts.push(m.date + '<=' + isoToJulian(asOf));
+    } else {
+      parts.push(m.date + ">='" + from + "'");
+      parts.push(m.date + "<'" + addDays(asOf, 1) + "'");
+    }
+  }
+  return parts.join(',');
+}
+function eqFilter(field, value) { return field + "='" + String(value).replace(/'/g, "''") + "'"; }
+function buList() { return (cfg.buCodes || '').split(/[,;\s]+/).map(norm).filter(Boolean); }
+function startDate() { return cfg.piStart && cfg.piStart <= asOf ? cfg.piStart : asOf; }
+
 function fetchAll(key) {
+  var bus = buList();
+  if (!bus.length) bus = [null];
+  var all = [];
+  return bus.reduce(function (p, bu) {
+    return p.then(function () {
+      return fetchPaged(key, buildFilters(key, bu, true)).catch(function (err) {
+        // Si Domo rechaza el filtro de fecha, se trae sin él y se filtra aquí.
+        if (key === 'inv' || !cfg.map[key].date) throw err;
+        console.warn('Filtro de fecha rechazado en ' + key + ', se filtra en el navegador', err);
+        return fetchPaged(key, buildFilters(key, bu, false));
+      }).then(function (rows) { all = all.concat(rows); });
+    });
+  }, Promise.resolve()).then(function () { return all; });
+}
+
+// Trae todas las filas que cumplen el filtro, en páginas (solo columnas mapeadas).
+function fetchPaged(key, filter) {
   var fields = mappedColumns(key);
   var collected = [];
   var offset = 0;
@@ -170,8 +226,10 @@ function fetchAll(key) {
       if (page > MAX_PAGES) { reject(new Error('Se alcanzó el máximo de páginas leyendo ' + SOURCES[key].label)); return; }
       var q = '/data/v1/' + datasets[SOURCES[key].idx] +
         '?fields=' + fields.map(encodeURIComponent).join(',') +
+        (filter ? '&filter=' + encodeURIComponent(filter) : '') +
         '&orderby=' + encodeURIComponent(fields[0]) +
         '&limit=' + PAGE_SIZE + '&offset=' + offset;
+      console.log('Query ' + key + ':', q);
       setStatus('Cargando ' + SOURCES[key].label + '... (' + fmtInt(collected.length) + ')');
       domo.get(q).then(function (data) {
         data = data || [];
@@ -245,11 +303,16 @@ function recompute() {
   var mi = cfg.map.inv, mc = cfg.map.cnt, ma = cfg.map.adj;
   var keyOf = function (plant, loc, item) { return plant + '|' + (cfg.useLoc ? norm(loc) : '') + '|' + norm(item); };
   var pName = function (v) { var c = norm(v); return plantName[c] || c || '(sin planta)'; };
+  // Los mismos filtros se aplican aquí (sirven para el modo CSV y como respaldo)
+  var bus = buList();
+  var buOk = function (v) { return !bus.length || bus.indexOf(norm(v)) >= 0; };
+  var from = startDate();
 
   // --- Inventario ---
   var lines = {};
   var costByItem = {};
   raw.inv.forEach(function (r) {
+    if (!buOk(r[mi.plant])) return;
     var plant = pName(r[mi.plant]);
     var item = norm(r[mi.item]);
     var qty = (num(r[mi.qty]) || 0) / (num(cfg.invQtyDiv) || 1);
@@ -268,7 +331,7 @@ function recompute() {
   });
 
   // --- Conteos: fechas disponibles ---
-  var cntRows = raw.cnt.map(function (r) {
+  var cntRows = raw.cnt.filter(function (r) { return buOk(r[mc.plant]); }).map(function (r) {
     return {
       plant: pName(r[mc.plant]), loc: mc.loc ? norm(r[mc.loc]) : '', item: norm(r[mc.item]),
       qty: (num(r[mc.qty]) || 0) / (num(cfg.cntQtyDiv) || 1),
@@ -276,9 +339,9 @@ function recompute() {
       date: mc.date ? toISODate(r[mc.date]) : '', cost: mc.cost ? toUSD(num(r[mc.cost]) || 0) : 0
     };
   });
+  cntRows = cntRows.filter(function (r) { return !r.date || (r.date >= from && r.date <= asOf); });
   var dates = uniq(cntRows.map(function (r) { return r.date; }).filter(Boolean)).sort();
-  if (!asOf || (dates.length && dates.indexOf(asOf) < 0)) asOf = dates.length ? dates[dates.length - 1] : todayISO();
-  renderAsOfSelect(dates);
+  $('asOfDate').value = asOf;
 
   var rowsAsOf = cntRows.filter(function (r) { return !r.date || r.date <= asOf; });
 
@@ -334,7 +397,8 @@ function recompute() {
   if (adj.hasData) {
     raw.adj.forEach(function (r) {
       var d = toISODate(r[ma.date]);
-      if (!d || d > asOf) return;
+      if (!d || d > asOf || d < from || !buOk(r[ma.plant])) return;
+      if (ma.docType && cfg.adjDocType && norm(r[ma.docType]) !== cfg.adjDocType) return;
       var plant = pName(r[ma.plant]);
       var item = norm(r[ma.item]);
       var loc = ma.loc ? norm(r[ma.loc]) : '';
@@ -463,14 +527,6 @@ function renderAll() {
   renderAdj();
   renderNotes();
   renderEmail();
-}
-
-function renderAsOfSelect(dates) {
-  var sel = $('asOfSelect');
-  var opts = dates.length ? dates : [asOf];
-  sel.innerHTML = opts.map(function (d, i) {
-    return '<option value="' + d + '"' + (d === asOf ? ' selected' : '') + '>Día ' + (i + 1) + ' · ' + fmtDate(d) + '</option>';
-  }).join('');
 }
 
 function renderKPIs() {
@@ -845,7 +901,7 @@ function b64(str) { return btoa(unescape(encodeURIComponent(str))); }
 // =====================================================================
 // Configuración (formulario)
 // =====================================================================
-var CFG_FIELDS = ['useLoc', 'invQtyDiv', 'invCostDiv', 'cntQtyDiv', 'adjQtyDiv', 'adjAmtDiv', 'costType', 'currency', 'fx', 'thrMXN', 'progressBasis',
+var CFG_FIELDS = ['buCodes', 'piStart', 'adjDocType', 'useLoc', 'invQtyDiv', 'invCostDiv', 'cntQtyDiv', 'adjQtyDiv', 'adjAmtDiv', 'costType', 'currency', 'fx', 'thrMXN', 'progressBasis',
   'prevAcc', 'prevAccLabel', 'plantNames', 'targets', 'title', 'to', 'cc', 'subject', 'greeting', 'signature'];
 
 function fillCfgForm() {
@@ -994,6 +1050,13 @@ function toISODate(v) {
   var dt = new Date(s);
   return isNaN(dt) ? '' : dt.toISOString().slice(0, 10);
 }
+function isoToJulian(iso) {
+  var d = new Date(iso + 'T00:00:00Z');
+  var start = Date.UTC(d.getUTCFullYear(), 0, 1);
+  var doy = Math.floor((d - start) / 86400000) + 1;
+  return (d.getUTCFullYear() - 1900) * 1000 + doy;
+}
+function addDays(iso, n) { var d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
 function pad(n) { return ('0' + n).slice(-2); }
 function todayISO() { var d = new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
 function norm(v) { return v === null || v === undefined ? '' : String(v).trim(); }

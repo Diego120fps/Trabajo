@@ -13,8 +13,22 @@ Cruza **inventario en sistema** contra **conteos (tags)** y, opcionalmente, **aj
    los nombres de planta (`1221=Plataforma`) y las metas por día (`2026-12-14=90`).
 4. Captura destinatarios, CC y asunto en la sección **Correo**.
 
+## Filtros que se mandan a Domo
+| Fuente | Filtro |
+|---|---|
+| Inventario | `ILOC_BRANCH_PLANT` = cada BU (1221, 2200) |
+| Conteos | `CCD_Business_Unit` = cada BU, `CCD_Count_Date` desde el inicio del inventario hasta el día del reporte |
+| Ajustes | `IL_BUSINESS_UNIT` = cada BU, `IL_DOCUMENT_TYPE` = 'PI', `IL_DATE_ORDER_TRANSACTION` desde el inicio hasta el día del reporte |
+
+- Se hace una consulta por BU con `=` (el `in (...)` no fue confiable en la Data API).
+- Los BU, el tipo de documento y la **fecha de inicio del inventario físico** se cambian en Configuración → Filtros de Domo.
+  Si la fecha de inicio va vacía, se lee solo el día del reporte (`= día actual`); con fecha de inicio se obtiene el avance acumulado y la gráfica por día.
+  Lo del día (ajustes del día, columna "Ajustes día") siempre es solo el día del reporte.
+- Si la fecha viene como juliano de JDE (CYYDDD) se detecta sola y el filtro se manda en ese formato.
+- Si Domo rechaza el filtro de fecha, se trae sin él y se filtra en el navegador.
+
 ## Uso diario
-- Elige el día en **Reporte al día**. Todo se recalcula con los conteos hasta esa fecha.
+- Elige el **Día del reporte** (por defecto hoy). Los datos se vuelven a consultar a Domo con ese día.
 - Escribe las notas del día (apertura, auditorías, acciones, comentarios por planta) y agrega las secciones nuevas que necesites con **+ Agregar sección**.
 - Con las casillas de "Incluir en el correo" eliges qué bloques automáticos salen en el correo.
 - Para enviar:
