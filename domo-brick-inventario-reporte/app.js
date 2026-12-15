@@ -346,7 +346,9 @@ function recompute() {
   var blankLoc = mc.loc ? cntBU.filter(function (r) { return !norm(r[mc.loc]); }).length : cntBU.length;
   var useLoc = cfg.useLoc && !!mc.loc && !!mi.loc && (!cntBU.length || blankLoc / cntBU.length <= 0.5);
   var keyOf = function (plant, loc, item) { return plant + '|' + (useLoc ? keyPart(loc) : '') + '|' + keyPart(item); };
-  var diag = { inv: { read: raw.inv.length, bu: 0 }, cnt: { read: raw.cnt.length, bu: 0, noDate: 0, before: 0, after: 0, byDate: {}, dupRows: 0 } };
+  var diag = { inv: { read: raw.inv.length, bu: 0, costSrc: 0, costUSD: 0, dupRows: 0 }, cnt: { read: raw.cnt.length, bu: 0, noDate: 0, before: 0, after: 0, byDate: {}, dupRows: 0 } };
+  var seenInv = {};
+  raw.inv.forEach(function (r) { var j = JSON.stringify(r); if (seenInv[j]) diag.inv.dupRows++; seenInv[j] = 1; });
   var seenRow = {};
   raw.cnt.forEach(function (r) { var j = JSON.stringify(r); if (seenRow[j]) diag.cnt.dupRows++; seenRow[j] = 1; });
 
@@ -356,6 +358,8 @@ function recompute() {
   raw.inv.forEach(function (r) {
     if (!buOk(r[mi.plant])) return;
     diag.inv.bu++;
+    var cr = (num(r[mi.cost]) || 0) / (num(cfg.invCostDiv) || 1);
+    diag.inv.costSrc += cfg.costType === 'total' ? cr : cr * ((num(r[mi.qty]) || 0) / (num(cfg.invQtyDiv) || 1));
     var plant = pName(r[mi.plant]);
     var item = keyPart(r[mi.item]);
     var qty = (num(r[mi.qty]) || 0) / (num(cfg.invQtyDiv) || 1);
@@ -443,7 +447,9 @@ function recompute() {
   var all = Object.keys(lines).map(function (k) {
     var l = lines[k];
     l.key = k;
-    l.bookValue = l.bookQty * l.unitCost;
+    // Valor en sistema = suma directa del costo de inventario (ya convertido a USD),
+    // no cantidad × unitario: así no se pierde valor cuando la cantidad neta de la línea es 0.
+    l.bookValue = l.inBook ? l._costTotal : 0;
     if (l.counted) {
       l.varQty = l.cntQty - l.bookQty;
       l.varValue = l.varQty * l.unitCost;
@@ -616,7 +622,9 @@ function renderDiag() {
   var warn = function (cond) { return cond ? ' class="bad"' : ''; };
   var rows = [
     ['Inventario: filas leídas de Domo', fmtInt(i.read), ''],
-    ['Inventario: filas de las BU seleccionadas', fmtInt(i.bu), ''],
+    ['Inventario: filas de las BU seleccionadas', fmtInt(i.bu), i.dupRows ? '<span class="bad">' + fmtInt(i.dupRows) + ' filas idénticas repetidas</span>' : ''],
+    ['Inventario: valor leído en moneda de origen (' + cfg.currency + ')', '$' + fmtInt(i.costSrc), cfg.currency === 'MXN' ? '÷ ' + cfg.fx + ' = $' + fmtInt(i.costSrc / (num(cfg.fx) || 1)) + ' USD' : 'Sin conversión (moneda USD en Configuración)'],
+    ['Inventario: valor en USD usado en las tablas', '$' + fmtInt(model.total.bookValue), ''],
     ['Inventario: líneas únicas (planta+ubicación+item) = denominador del avance', fmtInt(i.lines), i.bu > i.lines ? fmtInt(i.bu - i.lines) + ' filas se juntaron por tener la misma llave' : ''],
     ['Conteos: filas leídas de Domo', fmtInt(c.read), c.dupRows ? '<span class="bad">' + fmtInt(c.dupRows) + ' filas idénticas repetidas</span>' : ''],
     ['Conteos: filas de las BU seleccionadas', fmtInt(c.bu), ''],
