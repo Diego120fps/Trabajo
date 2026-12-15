@@ -8,7 +8,7 @@ Cruza **inventario en sistema** contra **conteos (tags)** y, opcionalmente, **aj
    1. Dataset de inventario (planta, ubicación, item, cantidad, costo).
    2. Dataset de conteos (tag, planta, ubicación, item, cantidad contada, núm. de conteo, fecha).
    3. *(Opcional)* Dataset de ajustes (planta, item, cantidad, importe, fecha, documento).
-3. Abre **Configuración**: ya viene el mapeo de columnas de JDE (ILOC_*, CCD_*, IL_*), BU 2200, tipo de cambio 19.6598 y umbral 40,000 MXN.
+3. Abre **Configuración**: ya viene el mapeo de columnas de JDE (ILOC_*, CCD_*, IL_*), BU 2200, moneda MXN (todo se convierte a USD con el tipo de cambio 19.6598) y umbral 40,000 MXN.
    Costo: inventario = valor total de la línea (`ILOC_COST_ON_HAND`), conteos = costo unitario (`CCD_Unit_Cost`),
    ajustes = importe total (`IL_AMOUNT_EXTENDED_COST_PRICE`). Cambia lo que necesites, p. ej. la fecha de inicio y las metas por día.
 4. Captura destinatarios, CC y asunto en la sección **Correo**.

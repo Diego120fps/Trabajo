@@ -84,7 +84,7 @@ var DEFAULT_CFG = {
   invQtyDiv: 1, invCostDiv: 1, cntQtyDiv: 1, adjQtyDiv: 1, adjAmtDiv: 1,
   // costType aplica al costo de INVENTARIO: 'total' = valor total de la línea (ILOC_COST_ON_HAND).
   // En conteos el costo siempre es unitario (CCD_Unit_Cost) y en ajustes el importe es el total de la línea.
-  costType: 'total', currency: 'USD', fx: 19.6598, thrMXN: 40000,
+  costType: 'total', currency: 'MXN', fx: 19.6598, thrMXN: 40000,
   progressBasis: 'lines',
   prevAcc: null, prevAccLabel: 'January',
   plantNames: '1221=Plataforma\n2200=AMP', targets: '',
