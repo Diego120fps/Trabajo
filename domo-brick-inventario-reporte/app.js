@@ -85,6 +85,7 @@ var DEFAULT_CFG = {
   // costType aplica al costo de INVENTARIO: 'total' = valor total de la línea (ILOC_COST_ON_HAND).
   // En conteos el costo siempre es unitario (CCD_Unit_Cost) y en ajustes el importe es el total de la línea.
   costType: 'total', currency: 'MXN', fx: 19.6598, thrMXN: 40000,
+  cfgVersion: 2,
   progressBasis: 'lines',
   prevAcc: null, prevAccLabel: 'January',
   plantNames: '1221=Plataforma\n2200=AMP', targets: '',
@@ -103,7 +104,15 @@ var DISCLAIMER = '***These figures are preliminary and subject to significant fl
 var DEFAULT_TOGGLES = { pace: true, plants: true, threshold: true, variance: true, disclaimer: true, top: false, adj: true };
 
 var cfg = loadJSON(STORE_CFG, null) || clone(DEFAULT_CFG);
+var storedCfgVersion = cfg.cfgVersion || 1;
 cfg = Object.assign(clone(DEFAULT_CFG), cfg);
+// Migración de una sola vez: en este proyecto las 3 fuentes vienen en MXN.
+// Las configuraciones guardadas antes (con USD) pasan a MXN para que todo se convierta a USD.
+if (storedCfgVersion < 2) {
+  cfg.currency = 'MXN';
+  cfg.cfgVersion = 2;
+  try { localStorage.setItem(STORE_CFG, JSON.stringify(cfg)); } catch (e) { console.warn(e); }
+}
 var notesByDate = loadJSON(STORE_NOTES, {});
 
 var raw = { inv: [], cnt: [], adj: [] };
