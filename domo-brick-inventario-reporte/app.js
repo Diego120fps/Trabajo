@@ -193,13 +193,13 @@ function buildFilters(key, bu, withDates) {
   if (bu && m.plant) parts.push(eqFilter(m.plant, bu));
   if (key === 'adj' && m.docType && cfg.adjDocType) parts.push(eqFilter(m.docType, cfg.adjDocType));
   if (withDates && key !== 'inv' && m.date) {
-    var from = startDate();
+    var w = key === 'adj' ? adjWindow() : { from: startDate(), to: endDate() };
     if (dateKind[key] === 'julian') {
-      parts.push(m.date + '>=' + isoToJulian(from));
-      parts.push(m.date + '<=' + isoToJulian(endDate()));
+      parts.push(m.date + '>=' + isoToJulian(w.from));
+      parts.push(m.date + '<=' + isoToJulian(w.to));
     } else {
-      parts.push(m.date + ">='" + from + "'");
-      parts.push(m.date + "<'" + addDays(endDate(), 1) + "'");
+      parts.push(m.date + ">='" + w.from + "'");
+      parts.push(m.date + "<'" + addDays(w.to, 1) + "'");
     }
   }
   return parts.join(',');
@@ -210,7 +210,17 @@ function startDate() { return cfg.piStart && cfg.piStart <= asOf ? cfg.piStart :
 // Último día que se lee: el día del reporte, sin pasar del fin del inventario.
 function endDate() { var s = startDate(); return cfg.piEnd && cfg.piEnd < asOf && cfg.piEnd >= s ? cfg.piEnd : asOf; }
 
+// Ventana de AJUSTES: siempre dentro de las fechas del inventario (inicio–fin) y hasta el día del reporte.
+// Si el día del reporte es antes del inicio, no hay ajustes del inventario (null => 0).
+// Sin fecha de inicio configurada, solo el día del reporte.
+function adjWindow() {
+  if (!cfg.piStart) return { from: asOf, to: asOf };
+  var to = cfg.piEnd && cfg.piEnd < asOf ? cfg.piEnd : asOf;
+  return to < cfg.piStart ? null : { from: cfg.piStart, to: to };
+}
+
 function fetchAll(key) {
+  if (key === 'adj' && !adjWindow()) return Promise.resolve([]); // fuera de las fechas del inventario
   var bus = buList();
   if (!bus.length) bus = [null];
   var all = [];
@@ -310,7 +320,7 @@ function missingFields() {
 // Cruce inventario vs conteos (+ ajustes)
 // =====================================================================
 function recompute() {
-  if (!raw.inv.length || !raw.cnt.length) return;
+  if (!raw.inv.length) return; // un día sin conteos también se recalcula (avance 0)
   var plantName = parsePlantNames(cfg.plantNames);
   var fx = num(cfg.fx) || 1;
   var toUSD = function (v) { return cfg.currency === 'MXN' ? v / fx : v; };
@@ -436,11 +446,14 @@ function recompute() {
   });
 
   // --- Ajustes ---
-  var adj = { hasData: raw.adj.length > 0 && ma.plant && ma.item && ma.qty && ma.date, day: [], cum: [] };
+  var aw = adjWindow();
+  // hasData: el dataset de ajustes está configurado (aunque hoy no haya ajustes dentro de las fechas)
+  var adj = { hasData: !!(columns.adj.length && ma.plant && ma.item && ma.qty && ma.date), day: [], cum: [], window: aw, outOfWindow: 0 };
   if (adj.hasData) {
     raw.adj.forEach(function (r) {
       var d = toISODate(r[ma.date]);
-      if (!d || d > to || d < from || !buOk(r[ma.plant])) return;
+      if (!buOk(r[ma.plant])) return;
+      if (!d || !aw || d < aw.from || d > aw.to) { adj.outOfWindow++; return; }
       if (ma.docType && cfg.adjDocType && norm(r[ma.docType]) !== cfg.adjDocType) return;
       var plant = pName(r[ma.plant]);
       var item = keyPart(r[ma.item]);
@@ -610,7 +623,10 @@ function renderDiag() {
   var byDate = Object.keys(c.byDate).sort().map(function (k) { return fmtDate(k) + ': ' + fmtInt(c.byDate[k]); }).join(' · ');
   var h = '<thead><tr><th>Paso</th><th class="num">Cantidad</th><th>Nota</th></tr></thead><tbody>' +
     rows.map(function (r, ix) { return '<tr' + warn(ix === 11 && c.extra > 0) + '><td>' + r[0] + '</td><td class="num">' + r[1] + '</td><td>' + r[2] + '</td></tr>'; }).join('') +
-    '<tr><td>Conteos por fecha (todas las fechas leídas)</td><td></td><td>' + (byDate || '—') + '</td></tr></tbody>';
+    '<tr><td>Conteos por fecha (todas las fechas leídas)</td><td></td><td>' + (byDate || '—') + '</td></tr>' +
+    (model.adj.hasData ? '<tr><td>Ajustes: fechas que se suman</td><td></td><td>' + (model.adj.window ? fmtDate(model.adj.window.from) + ' – ' + fmtDate(model.adj.window.to) : 'Ninguna: el día del reporte es antes del inicio del inventario') + '</td></tr>' +
+      '<tr><td>Ajustes: filas usadas / fuera de fechas</td><td class="num">' + fmtInt(model.adj.cumSum.lines) + '</td><td>' + fmtInt(model.adj.outOfWindow) + ' fuera de fechas</td></tr>' : '') +
+    '</tbody>';
   $('diagTable').innerHTML = h;
   var u = d.unmatched.slice(0, 15);
   $('diagSample').innerHTML = '<thead><tr><th>Planta</th><th>Ubicación (conteo)</th><th>Item (conteo)</th><th class="num">Cant.</th><th>Ubicaciones del item en inventario</th></tr></thead><tbody>' +
@@ -871,6 +887,7 @@ function buildEmail() {
     var d = m.adj.daySum, c = m.adj.cumSum;
     var a = [];
     if (d.lines) a.push(b('Today ' + fmtInt(d.lines) + ' adjustment lines were posted across ' + fmtInt(d.pns) + ' P/Ns: ' + moneyAbs(d.pos) + ' favorable and ' + moneyAbs(d.neg) + ' unfavorable, for a net ' + moneyAbs(d.net) + ' ' + favor(d.net) + '.'));
+    else if (!m.adj.window) a.push(b('No physical inventory adjustments have been posted yet (inventory dates: ' + fmtDate(cfg.piStart) + (cfg.piEnd ? ' – ' + fmtDate(cfg.piEnd) : '') + ').'));
     else a.push(b('No adjustments were posted today.'));
     a.push(b('Cumulative adjustments posted to date: ' + fmtInt(c.lines) + ' lines, net ' + moneyAbs(c.net) + ' ' + favor(c.net) + '.'));
     secs.push({ title: 'Adjustments Posted', items: a });
@@ -1138,6 +1155,7 @@ function toISODate(v) {
     var day = a > 12 ? a : bb > 12 ? bb : a, mon = a > 12 ? bb : bb > 12 ? a : bb; // por defecto dd/mm
     return m[3] + '-' + pad(mon) + '-' + pad(day);
   }
+  if (/^\d{12,13}$/.test(s)) return new Date(+s).toISOString().slice(0, 10); // epoch en ms
   if (/^\d{5,6}$/.test(s)) {
     var n = +s, year = 1900 + Math.floor(n / 1000), doy = n % 1000;
     var d = new Date(Date.UTC(year, 0, doy));
