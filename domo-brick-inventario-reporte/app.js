@@ -112,7 +112,17 @@ var model = null;
 var asOf = todayISO();
 var dateKind = { inv: 'iso', cnt: 'iso', adj: 'iso' }; // 'julian' (JDE CYYDDD) o 'iso'
 
-var $ = function (id) { return document.getElementById(id); };
+// Si el HTML del brick es de otra versión y le falta un elemento, se usa uno vacío
+// (no se muestra) para que el brick no truene, y se avisa qué falta.
+var missingIds = [];
+var $ = function (id) {
+  var el = document.getElementById(id);
+  if (el) return el;
+  if (missingIds.indexOf(id) < 0) missingIds.push(id);
+  el = document.createElement(/^(cfg|n|t)_/.test(id) ? 'input' : 'div');
+  el.__missing = true;
+  return el;
+};
 
 // =====================================================================
 // Inicio y carga de datos
@@ -1038,6 +1048,7 @@ var CFG_FIELDS = ['buCodes', 'piStart', 'piEnd', 'adjStart', 'adjEnd', 'adjDocTy
 function fillCfgForm() {
   CFG_FIELDS.forEach(function (f) {
     var el = $('cfg_' + f);
+    if (el.__missing) return;
     if (el.type === 'checkbox') el.checked = !!cfg[f]; else el.value = cfg[f] === null || cfg[f] === undefined ? '' : cfg[f];
   });
   Object.keys(SOURCES).forEach(function (key) {
@@ -1058,6 +1069,7 @@ function fillCfgForm() {
 function readCfgForm() {
   CFG_FIELDS.forEach(function (f) {
     var el = $('cfg_' + f);
+    if (el.__missing) return;
     if (el.type === 'checkbox') cfg[f] = el.checked;
     else if (el.type === 'number') cfg[f] = el.value === '' ? null : +el.value;
     else cfg[f] = el.value;
@@ -1231,4 +1243,20 @@ function toast(msg) { var t = $('toast'); t.textContent = msg; t.classList.add('
 function loadJSON(k, d) { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (e) { return d; } }
 window.addEventListener('resize', function () { if (model) renderTrend(); });
 
-init();
+try {
+  init();
+} catch (err) {
+  console.error(err);
+  setStatus('Error al iniciar el brick: ' + (err && err.message ? err.message : err), true);
+}
+if (missingIds.length) {
+  console.warn('Faltan elementos en el HTML del brick:', missingIds);
+  var warnEl = document.getElementById('statusMsg');
+  if (warnEl) {
+    var w = document.createElement('div');
+    w.className = 'hint';
+    w.style.color = '#b42318';
+    w.textContent = 'El HTML del brick no corresponde a esta versión de app.js: vuelve a pegar index.html (faltan: ' + missingIds.join(', ') + ').';
+    warnEl.parentNode.appendChild(w);
+  }
+}
