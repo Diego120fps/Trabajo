@@ -316,13 +316,19 @@ function recompute() {
   var toUSD = function (v) { return cfg.currency === 'MXN' ? v / fx : v; };
   var thrUSD = (num(cfg.thrMXN) || 0) / fx;
   var mi = cfg.map.inv, mc = cfg.map.cnt, ma = cfg.map.adj;
-  var keyOf = function (plant, loc, item) { return plant + '|' + (cfg.useLoc ? keyPart(loc) : '') + '|' + keyPart(item); };
   var pName = function (v) { var c = norm(v); return plantName[c] || c || '(sin planta)'; };
   // Los mismos filtros se aplican aquí (sirven para el modo CSV y como respaldo)
   var bus = buList();
   var buOk = function (v) { return !bus.length || bus.indexOf(norm(v)) >= 0; };
   var from = startDate();
   var to = endDate();
+
+  // Si la mayoría de los conteos NO trae ubicación, cruzar por planta + item
+  // (si no, nada cruzaría y todo saldría como "fuera de sistema" con Sistema = 0).
+  var cntBU = raw.cnt.filter(function (r) { return buOk(r[mc.plant]); });
+  var blankLoc = mc.loc ? cntBU.filter(function (r) { return !norm(r[mc.loc]); }).length : cntBU.length;
+  var useLoc = cfg.useLoc && !!mc.loc && !!mi.loc && (!cntBU.length || blankLoc / cntBU.length <= 0.5);
+  var keyOf = function (plant, loc, item) { return plant + '|' + (useLoc ? keyPart(loc) : '') + '|' + keyPart(item); };
   var diag = { inv: { read: raw.inv.length, bu: 0 }, cnt: { read: raw.cnt.length, bu: 0, noDate: 0, before: 0, after: 0, byDate: {}, dupRows: 0 } };
   var seenRow = {};
   raw.cnt.forEach(function (r) { var j = JSON.stringify(r); if (seenRow[j]) diag.cnt.dupRows++; seenRow[j] = 1; });
@@ -349,6 +355,10 @@ function recompute() {
     l.unitCost = l.bookQty ? l._costTotal / l.bookQty : 0;
     if (cfg.costType === 'total' && l.unitCost) costByItem[l.item] = costByItem[l.item] || l.unitCost;
   });
+
+  // Líneas de inventario por planta + item (para cruzar conteos sin ubicación o con ubicación distinta)
+  var invByItem = {};
+  Object.keys(lines).forEach(function (k) { var l = lines[k]; (invByItem[l.plant + '|' + l.item] = invByItem[l.plant + '|' + l.item] || []).push(k); });
 
   // --- Conteos: fechas disponibles ---
   var cntRows = raw.cnt.filter(function (r) { return buOk(r[mc.plant]); }).map(function (r) {
@@ -387,8 +397,14 @@ function recompute() {
     rowsAsOf = rowsAsOf.filter(function (r) { return r.countNo === maxNo[keyOf(r.plant, r.loc, r.item)]; });
   }
 
+  diag.cnt.fallback = 0;
   rowsAsOf.forEach(function (r) {
     var k = keyOf(r.plant, r.loc, r.item);
+    if (!(lines[k] && lines[k].inBook)) {
+      // Sin cruce exacto: si el item está en UNA sola ubicación de esa planta, se cruza ahí.
+      var cands = invByItem[r.plant + '|' + r.item];
+      if (cands && cands.length === 1) { k = cands[0]; diag.cnt.fallback++; }
+    }
     var l = lines[k] || (lines[k] = newLine(r.plant, r.loc, r.item, ''));
     l.counted = true;
     l.cntQty += r.qty;
@@ -490,6 +506,7 @@ function recompute() {
     return { plant: l.plant, loc: l.loc, item: l.item, qty: l.cntQty, bookLocs: (bookByItem[l.plant + '|' + l.item] || []).slice(0, 5).join(' · ') };
   });
   diag.from = from; diag.to = to;
+  diag.useLoc = useLoc; diag.blankLoc = blankLoc; diag.cntBU = cntBU.length;
 
   model = {
     diag: diag,
@@ -584,13 +601,15 @@ function renderDiag() {
     ['Conteos: filas de las BU seleccionadas', fmtInt(c.bu), ''],
     ['Conteos: fuera de fechas (' + fmtDate(d.from) + ' – ' + fmtDate(d.to) + ')', fmtInt(c.before + c.after), c.before + c.after ? fmtInt(c.before) + ' antes · ' + fmtInt(c.after) + ' después' : ''],
     ['Conteos: filas usadas', fmtInt(c.used), c.noDate ? fmtInt(c.noDate) + ' sin fecha' : ''],
+    ['Llave del cruce', d.useLoc ? 'Planta + ubicación + item' : 'Planta + item', !d.useLoc && cfg.useLoc ? (fmtInt(d.blankLoc) + ' de ' + fmtInt(d.cntBU) + ' conteos sin ubicación: se cruzó sin ubicación') : ''],
+    ['Conteos cruzados por item (sin ubicación exacta, item en una sola ubicación)', fmtInt(c.fallback), ''],
     ['Conteos: líneas únicas contadas', fmtInt(c.keys), ''],
     ['… que cruzan con inventario', fmtInt(c.matched), fmtPct(pctMatch)],
     ['… que NO cruzan con inventario', fmtInt(c.extra), c.extraItemInBook ? '<span class="bad">' + fmtInt(c.extraItemInBook) + ' tienen el item en inventario pero en otra ubicación</span>' : '']
   ];
   var byDate = Object.keys(c.byDate).sort().map(function (k) { return fmtDate(k) + ': ' + fmtInt(c.byDate[k]); }).join(' · ');
   var h = '<thead><tr><th>Paso</th><th class="num">Cantidad</th><th>Nota</th></tr></thead><tbody>' +
-    rows.map(function (r, ix) { return '<tr' + warn(ix === 9 && c.extra > 0) + '><td>' + r[0] + '</td><td class="num">' + r[1] + '</td><td>' + r[2] + '</td></tr>'; }).join('') +
+    rows.map(function (r, ix) { return '<tr' + warn(ix === 11 && c.extra > 0) + '><td>' + r[0] + '</td><td class="num">' + r[1] + '</td><td>' + r[2] + '</td></tr>'; }).join('') +
     '<tr><td>Conteos por fecha (todas las fechas leídas)</td><td></td><td>' + (byDate || '—') + '</td></tr></tbody>';
   $('diagTable').innerHTML = h;
   var u = d.unmatched.slice(0, 15);
@@ -647,7 +666,7 @@ function renderVarTables() {
     var h = '<thead><tr><th>' + title + '</th><th>Planta</th><th>Ubicación</th><th>Item</th><th class="num">Sistema</th><th class="num">Conteo</th><th class="num">Var. cant.</th><th class="num">Var. $</th></tr></thead><tbody>';
     rows.forEach(function (l, i) {
       h += '<tr><td>' + (i + 1) + (l.flagged ? ' ⚑' : '') + '</td><td>' + esc(l.plant) + '</td><td>' + esc(l.loc) + '</td><td title="' + esc(l.desc) + '">' + esc(l.item) +
-        '</td><td class="num">' + fmtNum(l.bookQty) + '</td><td class="num">' + fmtNum(l.cntQty) + '</td><td class="num">' + fmtNum(l.varQty) + '</td><td class="num">' + money(l.varValue, true) + '</td></tr>';
+        '</td><td class="num">' + (l.inBook ? fmtNum(l.bookQty) : '<span class="hint" title="La línea contada no existe en inventario">no está en inventario</span>') + '</td><td class="num">' + fmtNum(l.cntQty) + '</td><td class="num">' + fmtNum(l.varQty) + '</td><td class="num">' + money(l.varValue, true) + '</td></tr>';
     });
     if (!rows.length) h += '<tr><td colspan="8" class="hint">Sin varianzas</td></tr>';
     return h + '</tbody>';

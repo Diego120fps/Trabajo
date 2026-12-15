@@ -46,6 +46,8 @@ Se abre solo si menos del 95% de lo contado cruza o si Domo devolvió filas repe
 
 ## Reglas del cálculo
 - Línea = planta + ubicación + item (la ubicación se puede quitar en Configuración). Para cruzar se ignoran espacios y mayúsculas/minúsculas.
+- Si más de la mitad de los conteos viene **sin ubicación**, el cruce se hace por planta + item (sumando todas las ubicaciones del item en inventario).
+- Si un conteo no cruza exacto pero su item está en una sola ubicación de esa planta en inventario, se cruza con esa línea.
 - Si un tag tiene varios conteos, se usa el de número más alto (el reconteo).
 - % de avance = líneas del sistema con al menos un conteo ÷ líneas del sistema (o por valor, si se configura).
 - Varianza = (contado − sistema) × costo unitario, en USD.
