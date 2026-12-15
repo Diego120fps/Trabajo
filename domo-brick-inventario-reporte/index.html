@@ -26,6 +26,7 @@
         </select>
       </label>
       <button id="btnRefresh" class="secondary">Actualizar datos</button>
+      <button id="btnDiag" class="secondary">Diagnóstico</button>
       <button id="btnConfig" class="secondary">Configuración</button>
     </div>
   </div>
@@ -44,8 +45,11 @@
       <div>
         <h3>Filtros de Domo</h3>
         <label>Business Units / Branch Plant (separados por coma)<input type="text" id="cfg_buCodes" placeholder="1221, 2200" /></label>
-        <label>Inicio del inventario físico<input type="date" id="cfg_piStart" /></label>
-        <span class="hint">Conteos y ajustes se leen de esta fecha al día del reporte. Vacío = solo el día del reporte (el avance sería solo de ese día).</span>
+        <div class="row2">
+          <label>Inicio del inventario físico<input type="date" id="cfg_piStart" /></label>
+          <label>Fin del inventario físico<input type="date" id="cfg_piEnd" /></label>
+        </div>
+        <span class="hint">Conteos y ajustes acumulados solo se leen entre estas fechas (hasta el día del reporte). Inicio vacío = solo el día del reporte.</span>
         <label>Tipo de documento de ajustes<input type="text" id="cfg_adjDocType" placeholder="PI" /></label>
       </div>
       <div>
@@ -104,6 +108,16 @@
       <button id="btnExportCfg" class="secondary">Exportar configuración y notas</button>
       <label class="secondary filebtn">Importar<input type="file" id="importCfg" accept="application/json" hidden /></label>
       <span class="hint">La configuración y las notas se guardan en este navegador.</span>
+    </div>
+  </div>
+
+  <!-- ===== Diagnóstico del cruce ===== -->
+  <div id="diagPanel" class="panel hidden">
+    <div class="section-header"><h3>Diagnóstico del cruce</h3>
+      <button id="btnExportUnmatched" class="secondary small">Exportar conteos sin cruce</button></div>
+    <div class="grid2">
+      <div class="table-wrapper"><table id="diagTable"></table></div>
+      <div class="table-wrapper"><table id="diagSample"></table></div>
     </div>
   </div>
 

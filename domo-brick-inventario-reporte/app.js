@@ -76,6 +76,7 @@ var DEFAULT_CFG = {
   // Filtros que se mandan a Domo en cada consulta
   buCodes: '2200',          // Business Units / Branch Plant del inventario
   piStart: '2026-12-16',   // Inicio del inventario físico (vacío = solo el día del reporte)
+  piEnd: '2026-12-18',     // Fin del inventario físico (conteos y ajustes acumulados solo dentro de estas fechas)
   adjDocType: 'PI',        // Tipo de documento de los ajustes
   useLoc: true,
   invQtyDiv: 1, invCostDiv: 1, cntQtyDiv: 1, adjQtyDiv: 1, adjAmtDiv: 1,
@@ -131,6 +132,8 @@ function init() {
   $('btnExportRecount').onclick = function () { exportLines(model ? model.lines.filter(function (l) { return l.flagged; }) : [], 'reconteos.csv'); };
   $('btnExportCross').onclick = function () { exportLines(model ? model.lines : [], 'cruce_inventario_conteos.csv'); };
   $('btnExportAdj').onclick = exportAdj;
+  $('btnDiag').onclick = function () { $('diagPanel').classList.toggle('hidden'); };
+  $('btnExportUnmatched').onclick = exportUnmatched;
 
   bindNotes();
   fillCfgForm();
@@ -193,10 +196,10 @@ function buildFilters(key, bu, withDates) {
     var from = startDate();
     if (dateKind[key] === 'julian') {
       parts.push(m.date + '>=' + isoToJulian(from));
-      parts.push(m.date + '<=' + isoToJulian(asOf));
+      parts.push(m.date + '<=' + isoToJulian(endDate()));
     } else {
       parts.push(m.date + ">='" + from + "'");
-      parts.push(m.date + "<'" + addDays(asOf, 1) + "'");
+      parts.push(m.date + "<'" + addDays(endDate(), 1) + "'");
     }
   }
   return parts.join(',');
@@ -204,6 +207,8 @@ function buildFilters(key, bu, withDates) {
 function eqFilter(field, value) { return field + "='" + String(value).replace(/'/g, "''") + "'"; }
 function buList() { return (cfg.buCodes || '').split(/[,;\s]+/).map(norm).filter(Boolean); }
 function startDate() { return cfg.piStart && cfg.piStart <= asOf ? cfg.piStart : asOf; }
+// Último día que se lee: el día del reporte, sin pasar del fin del inventario.
+function endDate() { var s = startDate(); return cfg.piEnd && cfg.piEnd < asOf && cfg.piEnd >= s ? cfg.piEnd : asOf; }
 
 function fetchAll(key) {
   var bus = buList();
@@ -234,7 +239,9 @@ function fetchPaged(key, filter) {
       var q = '/data/v1/' + datasets[SOURCES[key].idx] +
         '?fields=' + fields.map(encodeURIComponent).join(',') +
         (filter ? '&filter=' + encodeURIComponent(filter) : '') +
-        '&orderby=' + encodeURIComponent(fields[0]) +
+        // Orden por TODAS las columnas: con una sola columna (constante por BU) las páginas
+        // de offset/limit se repetían o saltaban filas al pasar de 5,000.
+        '&orderby=' + fields.map(encodeURIComponent).join(',') +
         '&limit=' + PAGE_SIZE + '&offset=' + offset;
       console.log('Query ' + key + ':', q);
       setStatus('Cargando ' + SOURCES[key].label + '... (' + fmtInt(collected.length) + ')');
@@ -309,20 +316,25 @@ function recompute() {
   var toUSD = function (v) { return cfg.currency === 'MXN' ? v / fx : v; };
   var thrUSD = (num(cfg.thrMXN) || 0) / fx;
   var mi = cfg.map.inv, mc = cfg.map.cnt, ma = cfg.map.adj;
-  var keyOf = function (plant, loc, item) { return plant + '|' + (cfg.useLoc ? norm(loc) : '') + '|' + norm(item); };
+  var keyOf = function (plant, loc, item) { return plant + '|' + (cfg.useLoc ? keyPart(loc) : '') + '|' + keyPart(item); };
   var pName = function (v) { var c = norm(v); return plantName[c] || c || '(sin planta)'; };
   // Los mismos filtros se aplican aquí (sirven para el modo CSV y como respaldo)
   var bus = buList();
   var buOk = function (v) { return !bus.length || bus.indexOf(norm(v)) >= 0; };
   var from = startDate();
+  var to = endDate();
+  var diag = { inv: { read: raw.inv.length, bu: 0 }, cnt: { read: raw.cnt.length, bu: 0, noDate: 0, before: 0, after: 0, byDate: {}, dupRows: 0 } };
+  var seenRow = {};
+  raw.cnt.forEach(function (r) { var j = JSON.stringify(r); if (seenRow[j]) diag.cnt.dupRows++; seenRow[j] = 1; });
 
   // --- Inventario ---
   var lines = {};
   var costByItem = {};
   raw.inv.forEach(function (r) {
     if (!buOk(r[mi.plant])) return;
+    diag.inv.bu++;
     var plant = pName(r[mi.plant]);
-    var item = norm(r[mi.item]);
+    var item = keyPart(r[mi.item]);
     var qty = (num(r[mi.qty]) || 0) / (num(cfg.invQtyDiv) || 1);
     var costRaw = (num(r[mi.cost]) || 0) / (num(cfg.invCostDiv) || 1);
     var k = keyOf(plant, mi.loc ? r[mi.loc] : '', item);
@@ -341,13 +353,19 @@ function recompute() {
   // --- Conteos: fechas disponibles ---
   var cntRows = raw.cnt.filter(function (r) { return buOk(r[mc.plant]); }).map(function (r) {
     return {
-      plant: pName(r[mc.plant]), loc: mc.loc ? norm(r[mc.loc]) : '', item: norm(r[mc.item]),
+      plant: pName(r[mc.plant]), loc: mc.loc ? norm(r[mc.loc]) : '', item: keyPart(r[mc.item]),
       qty: (num(r[mc.qty]) || 0) / (num(cfg.cntQtyDiv) || 1),
       tag: mc.tag ? norm(r[mc.tag]) : '', countNo: mc.countNo ? (num(r[mc.countNo]) || 1) : 1,
       date: mc.date ? toISODate(r[mc.date]) : '', cost: mc.cost ? toUSD(num(r[mc.cost]) || 0) : 0
     };
   });
-  cntRows = cntRows.filter(function (r) { return !r.date || (r.date >= from && r.date <= asOf); });
+  diag.cnt.bu = cntRows.length;
+  cntRows.forEach(function (r) {
+    if (!r.date) diag.cnt.noDate++;
+    else { diag.cnt.byDate[r.date] = (diag.cnt.byDate[r.date] || 0) + 1; if (r.date < from) diag.cnt.before++; else if (r.date > to) diag.cnt.after++; }
+  });
+  cntRows = cntRows.filter(function (r) { return !r.date || (r.date >= from && r.date <= to); });
+  diag.cnt.used = cntRows.length;
   var dates = uniq(cntRows.map(function (r) { return r.date; }).filter(Boolean)).sort();
   $('asOfDate').value = asOf;
 
@@ -406,10 +424,10 @@ function recompute() {
   if (adj.hasData) {
     raw.adj.forEach(function (r) {
       var d = toISODate(r[ma.date]);
-      if (!d || d > asOf || d < from || !buOk(r[ma.plant])) return;
+      if (!d || d > to || d < from || !buOk(r[ma.plant])) return;
       if (ma.docType && cfg.adjDocType && norm(r[ma.docType]) !== cfg.adjDocType) return;
       var plant = pName(r[ma.plant]);
-      var item = norm(r[ma.item]);
+      var item = keyPart(r[ma.item]);
       var loc = ma.loc ? norm(r[ma.loc]) : '';
       var qty = (num(r[ma.qty]) || 0) / (num(cfg.adjQtyDiv) || 1);
       var amount;
@@ -459,7 +477,22 @@ function recompute() {
   var posFl = flagged.filter(function (l) { return l.varValue > 0; });
   var negFl = flagged.filter(function (l) { return l.varValue < 0; });
 
+  // --- Diagnóstico del cruce ---
+  var bookByItem = {};
+  all.forEach(function (l) { if (l.inBook) { var k = l.plant + '|' + l.item; (bookByItem[k] = bookByItem[k] || []).push(l.loc); } });
+  var extra = all.filter(function (l) { return l.counted && !l.inBook; });
+  diag.inv.lines = all.filter(function (l) { return l.inBook; }).length;
+  diag.cnt.keys = all.filter(function (l) { return l.counted; }).length;
+  diag.cnt.matched = diag.cnt.keys - extra.length;
+  diag.cnt.extra = extra.length;
+  diag.cnt.extraItemInBook = extra.filter(function (l) { return bookByItem[l.plant + '|' + l.item]; }).length;
+  diag.unmatched = extra.map(function (l) {
+    return { plant: l.plant, loc: l.loc, item: l.item, qty: l.cntQty, bookLocs: (bookByItem[l.plant + '|' + l.item] || []).slice(0, 5).join(' · ') };
+  });
+  diag.from = from; diag.to = to;
+
   model = {
+    diag: diag,
     lines: all, plants: plantList, total: total, trend: trend, dates: dates, adj: adj,
     dayNumber: dates.indexOf(asOf) + 1 || dates.length + 1,
     target: targetFor(asOf),
@@ -534,8 +567,43 @@ function renderAll() {
   renderTrend();
   renderVarTables();
   renderAdj();
+  renderDiag();
   renderNotes();
   renderEmail();
+}
+
+function renderDiag() {
+  var d = model.diag, c = d.cnt, i = d.inv;
+  var pctMatch = c.keys ? c.matched / c.keys * 100 : 100;
+  var warn = function (cond) { return cond ? ' class="bad"' : ''; };
+  var rows = [
+    ['Inventario: filas leídas de Domo', fmtInt(i.read), ''],
+    ['Inventario: filas de las BU seleccionadas', fmtInt(i.bu), ''],
+    ['Inventario: líneas únicas (planta+ubicación+item) = denominador del avance', fmtInt(i.lines), i.bu > i.lines ? fmtInt(i.bu - i.lines) + ' filas se juntaron por tener la misma llave' : ''],
+    ['Conteos: filas leídas de Domo', fmtInt(c.read), c.dupRows ? '<span class="bad">' + fmtInt(c.dupRows) + ' filas idénticas repetidas</span>' : ''],
+    ['Conteos: filas de las BU seleccionadas', fmtInt(c.bu), ''],
+    ['Conteos: fuera de fechas (' + fmtDate(d.from) + ' – ' + fmtDate(d.to) + ')', fmtInt(c.before + c.after), c.before + c.after ? fmtInt(c.before) + ' antes · ' + fmtInt(c.after) + ' después' : ''],
+    ['Conteos: filas usadas', fmtInt(c.used), c.noDate ? fmtInt(c.noDate) + ' sin fecha' : ''],
+    ['Conteos: líneas únicas contadas', fmtInt(c.keys), ''],
+    ['… que cruzan con inventario', fmtInt(c.matched), fmtPct(pctMatch)],
+    ['… que NO cruzan con inventario', fmtInt(c.extra), c.extraItemInBook ? '<span class="bad">' + fmtInt(c.extraItemInBook) + ' tienen el item en inventario pero en otra ubicación</span>' : '']
+  ];
+  var byDate = Object.keys(c.byDate).sort().map(function (k) { return fmtDate(k) + ': ' + fmtInt(c.byDate[k]); }).join(' · ');
+  var h = '<thead><tr><th>Paso</th><th class="num">Cantidad</th><th>Nota</th></tr></thead><tbody>' +
+    rows.map(function (r, ix) { return '<tr' + warn(ix === 9 && c.extra > 0) + '><td>' + r[0] + '</td><td class="num">' + r[1] + '</td><td>' + r[2] + '</td></tr>'; }).join('') +
+    '<tr><td>Conteos por fecha (todas las fechas leídas)</td><td></td><td>' + (byDate || '—') + '</td></tr></tbody>';
+  $('diagTable').innerHTML = h;
+  var u = d.unmatched.slice(0, 15);
+  $('diagSample').innerHTML = '<thead><tr><th>Planta</th><th>Ubicación (conteo)</th><th>Item (conteo)</th><th class="num">Cant.</th><th>Ubicaciones del item en inventario</th></tr></thead><tbody>' +
+    (u.length ? u.map(function (x) { return '<tr><td>' + esc(x.plant) + '</td><td>' + esc(x.loc) + '</td><td>' + esc(x.item) + '</td><td class="num">' + fmtNum(x.qty) + '</td><td>' + esc(x.bookLocs || '(item no está en inventario)') + '</td></tr>'; }).join('')
+      : '<tr><td colspan="5" class="hint">Todo lo contado cruza con inventario.</td></tr>') + '</tbody>';
+  // Se abre solo si algo no cuadra
+  if (pctMatch < 95 || c.dupRows) $('diagPanel').classList.remove('hidden');
+}
+
+function exportUnmatched() {
+  var rows = model.diag.unmatched.map(function (x) { return [x.plant, x.loc, x.item, x.qty, x.bookLocs]; });
+  download('conteos_sin_cruce_' + asOf + '.csv', '\uFEFF' + toCSV(['Planta', 'Ubicacion conteo', 'Item conteo', 'Cantidad', 'Ubicaciones en inventario'], rows), 'text/csv;charset=utf-8;');
 }
 
 function renderKPIs() {
@@ -910,7 +978,7 @@ function b64(str) { return btoa(unescape(encodeURIComponent(str))); }
 // =====================================================================
 // Configuración (formulario)
 // =====================================================================
-var CFG_FIELDS = ['buCodes', 'piStart', 'adjDocType', 'useLoc', 'invQtyDiv', 'invCostDiv', 'cntQtyDiv', 'adjQtyDiv', 'adjAmtDiv', 'costType', 'currency', 'fx', 'thrMXN', 'progressBasis',
+var CFG_FIELDS = ['buCodes', 'piStart', 'piEnd', 'adjDocType', 'useLoc', 'invQtyDiv', 'invCostDiv', 'cntQtyDiv', 'adjQtyDiv', 'adjAmtDiv', 'costType', 'currency', 'fx', 'thrMXN', 'progressBasis',
   'prevAcc', 'prevAccLabel', 'plantNames', 'targets', 'title', 'to', 'cc', 'subject', 'greeting', 'signature'];
 
 function fillCfgForm() {
@@ -1068,6 +1136,8 @@ function isoToJulian(iso) {
 function addDays(iso, n) { var d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
 function pad(n) { return ('0' + n).slice(-2); }
 function todayISO() { var d = new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+// Para cruzar: sin espacios y en mayúsculas ('A 01-02 ' = 'a01-02')
+function keyPart(v) { return norm(v).toUpperCase().replace(/\s+/g, ''); }
 function norm(v) { return v === null || v === undefined ? '' : String(v).trim(); }
 function num(v) {
   if (v === null || v === undefined || v === '') return null;

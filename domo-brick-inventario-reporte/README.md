@@ -21,7 +21,9 @@ Cruza **inventario en sistema** contra **conteos (tags)** y, opcionalmente, **aj
 | Ajustes | `IL_BUSINESS_UNIT` = cada BU, `IL_DOCUMENT_TYPE` = 'PI', `IL_DATE_ORDER_TRANSACTION` desde el inicio hasta el día del reporte |
 
 - Se hace una consulta por BU con `=` (el `in (...)` no fue confiable en la Data API).
-- Los BU, el tipo de documento y la **fecha de inicio del inventario físico** se cambian en Configuración → Filtros de Domo.
+- Los BU, el tipo de documento y las **fechas de inicio y fin del inventario físico** (16–18 dic) se cambian en Configuración → Filtros de Domo.
+  Conteos y ajustes acumulados solo toman días dentro de esas fechas.
+- Las consultas se ordenan por todas las columnas para que la paginación de 5,000 filas no repita ni salte filas.
   Si la fecha de inicio va vacía, se lee solo el día del reporte (`= día actual`); con fecha de inicio se obtiene el avance acumulado y la gráfica por día.
   Lo del día (ajustes del día, columna "Ajustes día") siempre es solo el día del reporte.
 - Si la fecha viene como juliano de JDE (CYYDDD) se detecta sola y el filtro se manda en ese formato.
@@ -37,8 +39,13 @@ Cruza **inventario en sistema** contra **conteos (tags)** y, opcionalmente, **aj
   - **Copiar para Outlook**: solo copia el correo con formato.
 - El último día cambia **Tipo** a "Cierre / resultados" para el correo de resultados (ajuste neto, exactitud, días del primer conteo).
 
+## Diagnóstico
+El botón **Diagnóstico** muestra paso a paso cuántas filas se leyeron, cuántas quedaron fuera por BU o por fecha, cuántas líneas contadas cruzan con inventario
+y una muestra de los conteos que no cruzan (con las ubicaciones donde sí está ese item en inventario). **Exportar conteos sin cruce** baja la lista completa.
+Se abre solo si menos del 95% de lo contado cruza o si Domo devolvió filas repetidas.
+
 ## Reglas del cálculo
-- Línea = planta + ubicación + item (la ubicación se puede quitar en Configuración).
+- Línea = planta + ubicación + item (la ubicación se puede quitar en Configuración). Para cruzar se ignoran espacios y mayúsculas/minúsculas.
 - Si un tag tiene varios conteos, se usa el de número más alto (el reconteo).
 - % de avance = líneas del sistema con al menos un conteo ÷ líneas del sistema (o por valor, si se configura).
 - Varianza = (contado − sistema) × costo unitario, en USD.
