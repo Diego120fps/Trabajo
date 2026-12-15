@@ -23,7 +23,8 @@ Cruza **inventario en sistema** contra **conteos (tags)** y, opcionalmente, **aj
 - Se hace una consulta por BU con `=` (el `in (...)` no fue confiable en la Data API).
 - Los BU, el tipo de documento y las **fechas de inicio y fin del inventario físico** (16–18 dic) se cambian en Configuración → Filtros de Domo.
   Conteos y ajustes acumulados solo toman días dentro de esas fechas.
-  Los **ajustes** (del día y acumulados) nunca salen de esas fechas: si el día del reporte es antes del inicio, salen en 0.
+  Los **ajustes** tienen sus propias fechas (**Ajustes desde / hasta**, por defecto 16–18 dic), independientes de las de conteos:
+  así se pueden simular conteos antes sin sumar ajustes que no son del inventario. Si el día del reporte es antes de "Ajustes desde", salen en 0.
 - Las consultas se ordenan por todas las columnas para que la paginación de 5,000 filas no repita ni salte filas.
   Si la fecha de inicio va vacía, se lee solo el día del reporte (`= día actual`); con fecha de inicio se obtiene el avance acumulado y la gráfica por día.
   Lo del día (ajustes del día, columna "Ajustes día") siempre es solo el día del reporte.

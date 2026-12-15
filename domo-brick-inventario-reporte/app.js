@@ -76,7 +76,9 @@ var DEFAULT_CFG = {
   // Filtros que se mandan a Domo en cada consulta
   buCodes: '2200',          // Business Units / Branch Plant del inventario
   piStart: '2026-12-16',   // Inicio del inventario físico (vacío = solo el día del reporte)
-  piEnd: '2026-12-18',     // Fin del inventario físico (conteos y ajustes acumulados solo dentro de estas fechas)
+  piEnd: '2026-12-18',     // Fin del inventario físico (conteos)
+  adjStart: '2026-12-16',  // Fechas de AJUSTES del inventario: independientes de las de conteos,
+  adjEnd: '2026-12-18',    // para poder simular conteos antes sin sumar ajustes que no son del inventario
   adjDocType: 'PI',        // Tipo de documento de los ajustes
   useLoc: true,
   invQtyDiv: 1, invCostDiv: 1, cntQtyDiv: 1, adjQtyDiv: 1, adjAmtDiv: 1,
@@ -214,9 +216,14 @@ function endDate() { var s = startDate(); return cfg.piEnd && cfg.piEnd < asOf &
 // Si el día del reporte es antes del inicio, no hay ajustes del inventario (null => 0).
 // Sin fecha de inicio configurada, solo el día del reporte.
 function adjWindow() {
-  if (!cfg.piStart) return { from: asOf, to: asOf };
-  var to = cfg.piEnd && cfg.piEnd < asOf ? cfg.piEnd : asOf;
-  return to < cfg.piStart ? null : { from: cfg.piStart, to: to };
+  var start = cfg.adjStart || cfg.piStart, end = cfg.adjEnd || cfg.piEnd;
+  if (!start) return { from: asOf, to: asOf };
+  var to = end && end < asOf ? end : asOf;
+  return to < start ? null : { from: start, to: to };
+}
+function adjWindowLabel() {
+  var start = cfg.adjStart || cfg.piStart, end = cfg.adjEnd || cfg.piEnd;
+  return start ? fmtDate(start) + (end ? ' – ' + fmtDate(end) : ' en adelante') : 'solo el día del reporte';
 }
 
 function fetchAll(key) {
@@ -448,11 +455,12 @@ function recompute() {
   // --- Ajustes ---
   var aw = adjWindow();
   // hasData: el dataset de ajustes está configurado (aunque hoy no haya ajustes dentro de las fechas)
-  var adj = { hasData: !!(columns.adj.length && ma.plant && ma.item && ma.qty && ma.date), day: [], cum: [], window: aw, outOfWindow: 0 };
+  var adj = { hasData: !!(columns.adj.length && ma.plant && ma.item && ma.qty && ma.date), day: [], cum: [], window: aw, outOfWindow: 0, byDate: {} };
   if (adj.hasData) {
     raw.adj.forEach(function (r) {
       var d = toISODate(r[ma.date]);
       if (!buOk(r[ma.plant])) return;
+      if (d) adj.byDate[d] = (adj.byDate[d] || 0) + 1;
       if (!d || !aw || d < aw.from || d > aw.to) { adj.outOfWindow++; return; }
       if (ma.docType && cfg.adjDocType && norm(r[ma.docType]) !== cfg.adjDocType) return;
       var plant = pName(r[ma.plant]);
@@ -625,6 +633,7 @@ function renderDiag() {
     rows.map(function (r, ix) { return '<tr' + warn(ix === 11 && c.extra > 0) + '><td>' + r[0] + '</td><td class="num">' + r[1] + '</td><td>' + r[2] + '</td></tr>'; }).join('') +
     '<tr><td>Conteos por fecha (todas las fechas leídas)</td><td></td><td>' + (byDate || '—') + '</td></tr>' +
     (model.adj.hasData ? '<tr><td>Ajustes: fechas que se suman</td><td></td><td>' + (model.adj.window ? fmtDate(model.adj.window.from) + ' – ' + fmtDate(model.adj.window.to) : 'Ninguna: el día del reporte es antes del inicio del inventario') + '</td></tr>' +
+      '<tr><td>Ajustes por fecha (leídos)</td><td></td><td>' + (Object.keys(model.adj.byDate).sort().map(function (k) { return fmtDate(k) + ': ' + fmtInt(model.adj.byDate[k]); }).join(' · ') || '—') + '</td></tr>' +
       '<tr><td>Ajustes: filas usadas / fuera de fechas</td><td class="num">' + fmtInt(model.adj.cumSum.lines) + '</td><td>' + fmtInt(model.adj.outOfWindow) + ' fuera de fechas</td></tr>' : '') +
     '</tbody>';
   $('diagTable').innerHTML = h;
@@ -700,14 +709,15 @@ function renderAdj() {
     var p = byPlant[x.plant] || (byPlant[x.plant] = { lines: 0, pos: 0, neg: 0 });
     p.lines++; if (x.amount >= 0) p.pos += x.amount; else p.neg += x.amount;
   });
-  var h = '<thead><tr><th>Ajustes del ' + fmtDate(asOf) + '</th><th class="num">Líneas</th><th class="num">Favorable</th><th class="num">Desfavorable</th><th class="num">Neto</th></tr></thead><tbody>';
+  var w = a.window;
+  var h = '<thead><tr><th>Ajustes del ' + fmtDate(asOf) + (w && asOf <= w.to ? '' : ' (fuera de las fechas de ajustes)') + '</th><th class="num">Líneas</th><th class="num">Favorable</th><th class="num">Desfavorable</th><th class="num">Neto</th></tr></thead><tbody>';
   Object.keys(byPlant).sort().forEach(function (k) {
     var p = byPlant[k];
     h += '<tr><td>' + esc(k) + '</td><td class="num">' + fmtInt(p.lines) + '</td><td class="num">' + money(p.pos) + '</td><td class="num">' + money(p.neg) + '</td><td class="num">' + money(p.pos + p.neg, true) + '</td></tr>';
   });
   var d = a.daySum, c = a.cumSum;
   h += '<tr class="total"><td>Total del día</td><td class="num">' + fmtInt(d.lines) + '</td><td class="num">' + money(d.pos) + '</td><td class="num">' + money(d.neg) + '</td><td class="num">' + money(d.net, true) + '</td></tr>';
-  h += '<tr class="total"><td>Acumulado</td><td class="num">' + fmtInt(c.lines) + '</td><td class="num">' + money(c.pos) + '</td><td class="num">' + money(c.neg) + '</td><td class="num">' + money(c.net, true) + '</td></tr></tbody>';
+  h += '<tr class="total"><td>Acumulado ' + (w ? '(' + fmtDate(w.from) + ' – ' + fmtDate(w.to) + ')' : '(aún no empiezan: ' + adjWindowLabel() + ')') + '</td><td class="num">' + fmtInt(c.lines) + '</td><td class="num">' + money(c.pos) + '</td><td class="num">' + money(c.neg) + '</td><td class="num">' + money(c.net, true) + '</td></tr></tbody>';
   $('adjDayTable').innerHTML = h;
 
   var top = a.day.slice().sort(function (x, y) { return Math.abs(y.amount) - Math.abs(x.amount); }).slice(0, 10);
@@ -887,7 +897,7 @@ function buildEmail() {
     var d = m.adj.daySum, c = m.adj.cumSum;
     var a = [];
     if (d.lines) a.push(b('Today ' + fmtInt(d.lines) + ' adjustment lines were posted across ' + fmtInt(d.pns) + ' P/Ns: ' + moneyAbs(d.pos) + ' favorable and ' + moneyAbs(d.neg) + ' unfavorable, for a net ' + moneyAbs(d.net) + ' ' + favor(d.net) + '.'));
-    else if (!m.adj.window) a.push(b('No physical inventory adjustments have been posted yet (inventory dates: ' + fmtDate(cfg.piStart) + (cfg.piEnd ? ' – ' + fmtDate(cfg.piEnd) : '') + ').'));
+    else if (!m.adj.window) a.push(b('No physical inventory adjustments have been posted yet (adjustment dates: ' + adjWindowLabel() + ').'));
     else a.push(b('No adjustments were posted today.'));
     a.push(b('Cumulative adjustments posted to date: ' + fmtInt(c.lines) + ' lines, net ' + moneyAbs(c.net) + ' ' + favor(c.net) + '.'));
     secs.push({ title: 'Adjustments Posted', items: a });
@@ -1014,7 +1024,7 @@ function b64(str) { return btoa(unescape(encodeURIComponent(str))); }
 // =====================================================================
 // Configuración (formulario)
 // =====================================================================
-var CFG_FIELDS = ['buCodes', 'piStart', 'piEnd', 'adjDocType', 'useLoc', 'invQtyDiv', 'invCostDiv', 'cntQtyDiv', 'adjQtyDiv', 'adjAmtDiv', 'costType', 'currency', 'fx', 'thrMXN', 'progressBasis',
+var CFG_FIELDS = ['buCodes', 'piStart', 'piEnd', 'adjStart', 'adjEnd', 'adjDocType', 'useLoc', 'invQtyDiv', 'invCostDiv', 'cntQtyDiv', 'adjQtyDiv', 'adjAmtDiv', 'costType', 'currency', 'fx', 'thrMXN', 'progressBasis',
   'prevAcc', 'prevAccLabel', 'plantNames', 'targets', 'title', 'to', 'cc', 'subject', 'greeting', 'signature'];
 
 function fillCfgForm() {

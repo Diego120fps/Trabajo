@@ -49,7 +49,12 @@
           <label>Inicio del inventario físico<input type="date" id="cfg_piStart" /></label>
           <label>Fin del inventario físico<input type="date" id="cfg_piEnd" /></label>
         </div>
-        <span class="hint">Conteos y ajustes acumulados solo se leen entre estas fechas (hasta el día del reporte). Inicio vacío = solo el día del reporte.</span>
+        <span class="hint">Conteos: se leen entre estas fechas (hasta el día del reporte). Inicio vacío = solo el día del reporte.</span>
+        <div class="row2">
+          <label>Ajustes desde<input type="date" id="cfg_adjStart" /></label>
+          <label>Ajustes hasta<input type="date" id="cfg_adjEnd" /></label>
+        </div>
+        <span class="hint">Solo los ajustes de estas fechas se suman (del día y acumulado). Son independientes de las fechas de conteos, para poder simular conteos antes.</span>
         <label>Tipo de documento de ajustes<input type="text" id="cfg_adjDocType" placeholder="PI" /></label>
       </div>
       <div>
