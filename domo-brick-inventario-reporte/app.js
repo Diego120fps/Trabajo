@@ -875,6 +875,9 @@ function buildEmail() {
     else if (T.pace && !pace) status.push(b('Overall progress is ' + fmtPct(m.pct, 2) + ' (' + fmtInt(t.countedLines) + ' of ' + fmtInt(t.bookLines) + ' lines counted).'));
     if (T.plants) {
       var pn = parsePlantNotes(n.plantNotes);
+      // Se acepta el nombre de la planta (AMP) o su código (2200=...)
+      var names = parsePlantNames(cfg.plantNames);
+      Object.keys(pn).forEach(function (k) { if (names[k]) pn[names[k].toLowerCase()] = pn[names[k].toLowerCase()] || pn[k]; });
       m.plants.filter(function (p) { return p.bookLines; }).forEach(function (p) {
         var extraTxt = pn[p.plant.toLowerCase()];
         if (p.pct >= 100) status.push(b(p.plant + ' has been fully completed' + (extraTxt ? '; ' + extraTxt : '') + '.'));
